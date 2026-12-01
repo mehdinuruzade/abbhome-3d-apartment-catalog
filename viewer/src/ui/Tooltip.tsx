@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import { formatPriceIn, useT } from "../i18n";
 import type { SunDay } from "../sun/solar";
@@ -28,18 +28,32 @@ interface Props {
 export function Tooltip({ catalog, day, hover, x, y, available, pinned, onOpen, onOpenFloor }: Props) {
   const t = useT();
   const { apt } = hover;
-  // Flip to the left of the pointer near the right edge, and above it near the bottom, so it stays on screen.
-  const wide = !!apt;
-  const left = x > innerWidth - (wide ? 340 : 250), up = y > innerHeight - (wide ? 250 : 170);
-  const style = {
-    left: Math.max(8, x + (left ? -14 : 14)), top: y + (up ? -14 : 14),
-    transform: `translate(${left ? "-100%" : "0"}, ${up ? "-100%" : "0"})`,
-  };
+  // On a phone the card docks above the floor row and the menu, the full width,
+  // where a thumb can reach its buttons and nothing covers it. Elsewhere it
+  // follows the pointer: right of and below it, flipped where it would leave
+  // the window, and always wholly inside it (measured, as its size varies).
+  const docked = innerWidth < 720;
+  const ref = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (docked || !ref.current) return;
+    const { width: w, height: h } = ref.current.getBoundingClientRect();
+    const W = innerWidth, H = innerHeight, gap = 14, edge = 8;
+    let left = x + gap;
+    if (left + w > W - edge) left = x - gap - w;
+    let top = y + gap;
+    if (top + h > H - edge) top = y - gap - h;
+    setPlace({
+      left: Math.min(Math.max(edge, left), W - w - edge),
+      top: Math.min(Math.max(edge, top), H - h - edge),
+    });
+  }, [x, y, docked, hover.tower, hover.floor, apt?.id, pinned]);
+  const style: CSSProperties = docked ? {} : place ? { left: place.left, top: place.top } : { left: x + 14, top: y + 14, visibility: "hidden" };
   const isTower = hover.floor === null;
   const sun = apt && apartmentSun(catalog, apt, day);
 
   return (
-    <div className={["tooltip", pinned && "pinned", apt && "apt-card"].filter(Boolean).join(" ")} style={style}
+    <div ref={ref} className={["tooltip", pinned && "pinned", apt && "apt-card", docked && "docked"].filter(Boolean).join(" ")} style={style}
       role={pinned ? "dialog" : "tooltip"}>
       {isTower ? (
         <>

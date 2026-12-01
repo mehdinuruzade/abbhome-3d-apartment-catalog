@@ -793,20 +793,57 @@ function clearView(views: View[], scene: Object3D, place: (v: View) => Vector3):
   return views[0];
 }
 
-/** Screen space the panels cover, in CSS pixels (matches styles.css). */
-function coveredBy(size: { width: number; height: number }, detailsOpen: boolean) {
-  if (size.width < 720) return { right: 60, bottom: detailsOpen ? size.height * 0.58 : 0 };
-  return { right: 72 + (detailsOpen ? 336 : 0), bottom: 0 };
+type Insets = { left: number; right: number; top: number; bottom: number };
+
+/** Screen space the panels cover round the 3D view, in CSS pixels, measured
+ *  from the panels on screen: a tall panel at a side takes that side (the
+ *  search, the floor list, the details), a short one at the top or bottom takes
+ *  that edge (the trail, the camera and module bars, the phone's floor row and
+ *  details sheet). Without the page (or before it is laid out), an estimate. */
+function coveredBy(size: { width: number; height: number }, detailsOpen: boolean, dom?: HTMLElement): Insets {
+  const root = dom?.closest(".catalog");
+  const narrow = size.width < 720;
+  if (!root) {
+    return narrow ? { left: 0, right: 0, top: 110, bottom: detailsOpen ? size.height * 0.52 : 150 }
+      : { left: 0, right: 152 + (detailsOpen ? 356 : 0), top: 60, bottom: 130 };
+  }
+  const box = root.getBoundingClientRect();
+  const out: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
+  const panels = [".filters", ".floors", ".details", ".topbar", ".camera-bar", ".modules"];
+  for (const sel of panels) {
+    const el = root.querySelector(sel);
+    if (!el || getComputedStyle(el).display === "none") continue;
+    if (sel === ".details" && !detailsOpen) continue;
+    const b = el.getBoundingClientRect();
+    if (b.width === 0 || b.height === 0) continue;
+    const x0 = b.left - box.left, x1 = b.right - box.left, y0 = b.top - box.top, y1 = b.bottom - box.top;
+    const tall = b.height > box.height * 0.4, wide = b.width > box.width * 0.6;
+    if (tall && !wide) {
+      // A column: the side it stands nearer to.
+      if (x0 + x1 < box.width) out.left = Math.max(out.left, x1);
+      else out.right = Math.max(out.right, box.width - x0);
+    } else if (y0 + y1 < box.height) out.top = Math.max(out.top, y1);
+    else out.bottom = Math.max(out.bottom, box.height - y0);
+  }
+  // The phone's details sheet opens as a peek: frame for that, not for its full height.
+  if (narrow && detailsOpen) out.bottom = Math.min(Math.max(out.bottom, size.height * 0.52), size.height * 0.6);
+  // Leave a little air round the free area, and never less than a third of the screen.
+  out.left = Math.min(out.left, size.width * 0.4);
+  out.right = Math.min(out.right, size.width * 0.5);
+  out.top = Math.min(out.top + 8, size.height * 0.3);
+  out.bottom = Math.min(out.bottom + 8, size.height * 0.62);
+  return out;
 }
 
 /** Camera position that fits the view into the part of the screen left free by
  *  the panels, and the focal offset that centres it there. */
-function frame(view: View, camera: PerspectiveCamera, size: { width: number; height: number }, detailsOpen: boolean) {
-  const covered = coveredBy(size, detailsOpen);
+function frame(view: View, camera: PerspectiveCamera, size: { width: number; height: number }, detailsOpen: boolean,
+  dom?: HTMLElement) {
+  const c = coveredBy(size, detailsOpen, dom);
   const tanV = Math.tan(MathUtils.degToRad(camera.fov) / 2);
   const tanH = tanV * (size.width / size.height);
-  const freeW = Math.max(0.2, (size.width - covered.right) / size.width);
-  const freeH = Math.max(0.2, (size.height - covered.bottom) / size.height);
+  const freeW = Math.max(0.25, (size.width - c.left - c.right) / size.width);
+  const freeH = Math.max(0.25, (size.height - c.top - c.bottom) / size.height);
   // A tall phone screen may crop the view's sides a little rather than stand so far back the haze hides it.
   const sideways = size.width < size.height ? 0.72 : 1;
   const distance = Math.max(view.radius / (tanV * freeH), (sideways * view.radius) / (tanH * freeW));
@@ -815,7 +852,7 @@ function frame(view: View, camera: PerspectiveCamera, size: { width: number; hei
   // camera right and down puts the target left of and above the covered parts.
   return {
     position: view.target.clone().addScaledVector(view.direction, distance),
-    offset: [(covered.right / 2) * metresPerPx, (covered.bottom / 2) * metresPerPx] as const,
+    offset: [((c.right - c.left) / 2) * metresPerPx, ((c.bottom - c.top) / 2) * metresPerPx] as const,
   };
 }
 
@@ -873,6 +910,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const size = useThree((s) => s.size);
   const scene = useThree((s) => s.scene);
+  const dom = useThree((s) => s.gl.domElement);
   const { preset, reset, north, autoRotate, needle, onUserMove, marker } = commands;
   const prev = useRef<{
     plateZ: number | null; tower: string | null; selectedId: string | null; focusId: string | null; detailsOpen: boolean;
@@ -895,14 +933,14 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     };
     const home = preset ? presetView(catalog, preset, tower) : tower ? towerView(catalog, tower) : complexView(catalog);
     const go = (view: View, smooth: boolean) => {
-      const { position: p, offset } = frame(view, camera, size, detailsOpen);
+      const { position: p, offset } = frame(view, camera, size, detailsOpen, dom);
       const t = view.target;
       c.setFocalOffset(offset[0], offset[1], 0, smooth);
       c.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, smooth);
     };
     const floorOrPlan = (z: number) => (focus ? apartmentPlanView(catalog, focus, z) : floorView(catalog, tower!, z));
     const outside = (apt: Apartment) =>
-      clearView(apartmentViews(catalog, apt), scene, (v) => frame(v, camera, size, detailsOpen).position);
+      clearView(apartmentViews(catalog, apt), scene, (v) => frame(v, camera, size, detailsOpen, dom).position);
 
     if (inside !== null && selected) {
       if (before && insideKey === before.inside && selected.id === before.selectedId && reset === before.reset) return;
@@ -939,7 +977,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     } else if (before.detailsOpen) {
       c.setFocalOffset(0, 0, 0, true);     // the panel closed: re-centre, stay where the user is
     }
-  }, [catalog, selected, tower, floor, plateZ, camera, size, scene, preset, reset, inside, lens]);
+  }, [catalog, selected, tower, floor, plateZ, camera, size, scene, preset, reset, inside, lens, dom]);
 
   // Turn north up on the screen: the camera looks along true north.
   const northAxis = useMemo(() => {

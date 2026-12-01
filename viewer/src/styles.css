@@ -1068,3 +1068,19 @@ button.ghost.small svg { width: 15px; height: 15px; }
   .big-plan { width: 100%; height: 100%; border-radius: 0; padding: 12px; }
 }
 @media (prefers-reduced-motion: reduce) { .details { transition: none; } }
+
+/* The hover and tap card on a phone: docked above the floor row and the menu. */
+@media (max-width: 719px) {
+  .tooltip.docked {
+    left: 8px; right: 8px; top: auto; bottom: calc(var(--bottom-nav, 66px) + 70px); width: auto; max-width: none;
+    box-sizing: border-box; padding: 12px; border-radius: 16px; white-space: normal;
+  }
+  .tooltip.docked.apt-card { width: auto; }
+  .tooltip.docked .tip-actions button { flex: 1; min-height: 42px; }
+  .tooltip.docked .card-body { grid-template-columns: 96px 1fr; }
+  .tooltip.docked .card-body .plan-thumb { width: 96px; height: 78px; }
+}
+@media (max-width: 719px) {
+  .tooltip.docked .tip-keys { display: none; }
+  .catalog:has(.tooltip.docked) .camera-bar { visibility: hidden; }
+}
