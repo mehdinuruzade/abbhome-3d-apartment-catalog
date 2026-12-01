@@ -1,0 +1,545 @@
+import { subtract } from "../viewer/geometry";
+import type { Catalog } from "./catalog";
+import type { Apartment, Cell, Facade, RoomKind } from "./types";
+
+// A suggested interior for an apartment, worked out from its room plan: walls
+// with windows, doors, and furniture to suit each kind of room. The floor plan
+// sheet fixes the rooms; doors, windows and furniture here are illustrative.
+// Everything is in building metres (x east, y north), shared by the plan
+// drawing in the details panel and the furnished floor view.
+
+export type Point = [number, number];
+export type Rect = [number, number, number, number];
+
+export type WallKind = "outer" | "inner" | "window" | "glazing" | "railing";
+
+/** A straight wall on the plan. window: low wall under glass; glazing: glass to
+ *  the floor (onto a balcony); railing: a balcony's open edge. */
+export interface Wall { a: Point; b: Point; kind: WallKind }
+
+/** A door opening a..b. The leaf turns on `hinge` and opens 90° along `swing`. */
+export interface Door { a: Point; b: Point; hinge: Point; swing: Point; width: number }
+
+export type ItemKind =
+  | "bed" | "nightstand" | "wardrobe" | "desk" | "chair"
+  | "sofa" | "armchair" | "coffee_table" | "rug" | "tv_unit" | "dining"
+  | "kitchen" | "fridge"
+  | "bath" | "shower" | "toilet" | "basin" | "washer"
+  | "hall_storage" | "bistro" | "plant";
+
+/** A piece of furniture `w` wide along the wall it backs onto and `d` deep from
+ *  it; `at` is the middle of its back edge and it faces `facing`. Free-standing
+ *  pieces use the same frame. */
+export interface Item { kind: ItemKind; at: Point; w: number; d: number; facing: Facade }
+
+export interface Interior { walls: Wall[]; doors: Door[]; items: Item[] }
+
+const EPS = 0.02;
+const NORMAL: Record<Facade, Point> = { S: [0, -1], N: [0, 1], W: [-1, 0], E: [1, 0] };
+export const OPPOSITE: Record<Facade, Facade> = { S: "N", N: "S", W: "E", E: "W" };
+const along = (side: Facade) => side === "S" || side === "N";    // the span runs along x
+const near = (a: number, b: number) => Math.abs(a - b) < EPS;
+
+/** Where (u along the back, v out from it) of an item lands in building metres. */
+export function itemPoint({ at, facing }: Pick<Item, "at" | "facing">, u: number, v: number): Point {
+  const [fx, fy] = NORMAL[facing];
+  return [at[0] + u * fy + v * fx, at[1] - u * fx + v * fy];   // along the back = facing turned clockwise
+}
+
+/** The building-metre box covered by u0..u1 x v0..v1 of an item (the whole item by default). */
+export function itemRect(item: Item, u0 = -item.w / 2, v0 = 0, u1 = item.w / 2, v1 = item.d): Rect {
+  const [ax, ay] = itemPoint(item, u0, v0);
+  const [bx, by] = itemPoint(item, u1, v1);
+  return [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+}
+
+const overlaps = (a: Rect, b: Rect) =>
+  a[0] < b[2] - EPS && b[0] < a[2] - EPS && a[1] < b[3] - EPS && b[1] < a[3] - EPS;
+const within = (r: Rect, o: Rect) =>
+  r[0] > o[0] - EPS && r[1] > o[1] - EPS && r[2] < o[2] + EPS && r[3] < o[3] + EPS;
+const area = (r: Rect) => (r[2] - r[0]) * (r[3] - r[1]);
+
+/** A stretch of edge: `side` is its outward normal, `at` the line's y (S, N) or
+ *  x (W, E), from..to its extent along the line. */
+interface Span { side: Facade; at: number; from: number; to: number }
+
+function sides([x0, y0, x1, y1]: Rect): Span[] {
+  return [
+    { side: "S", at: y0, from: x0, to: x1 }, { side: "N", at: y1, from: x0, to: x1 },
+    { side: "W", at: x0, from: y0, to: y1 }, { side: "E", at: x1, from: y0, to: y1 },
+  ];
+}
+
+/** The stretch of `span` that rectangle r covers from the outside, if any. */
+function touching(span: Span, [x0, y0, x1, y1]: Rect): [number, number] | null {
+  const [at, lo, hi] = { S: [y1, x0, x1], N: [y0, x0, x1], W: [x1, y0, y1], E: [x0, y0, y1] }[span.side];
+  if (!near(at, span.at)) return null;
+  const a = Math.max(lo, span.from), b = Math.min(hi, span.to);
+  return b - a > EPS ? [a, b] : null;
+}
+
+function ends(s: Span, from = s.from, to = s.to): [Point, Point] {
+  return along(s.side) ? [[from, s.at], [to, s.at]] : [[s.at, from], [s.at, to]];
+}
+
+function merge(spans: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of [...spans].sort((p, q) => p[0] - q[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1] + EPS) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/** What lies beyond a stretch of a room's edge: another room, the core, a
+ *  neighbouring apartment, or the outside. */
+type Beyond = { room: number } | "core" | "unit" | "outside";
+interface Piece extends Span { room: number; beyond: Beyond }
+
+function roomPieces(apt: Apartment, others: Cell[]): Piece[] {
+  const out: Piece[] = [];
+  apt.rooms.forEach((room, i) => {
+    for (const rect of room.rects) {
+      for (const span of sides(rect)) {
+        const own = room.rects.flatMap((r) => (r === rect ? [] : [touching(span, r)])).filter((s) => s !== null);
+        for (const [from, to] of subtract(span.from, span.to, own)) {
+          const part = { ...span, from, to };
+          const hits: [number, number, Beyond][] = [];
+          apt.rooms.forEach((o, j) => {
+            if (j !== i) for (const r of o.rects) { const t = touching(part, r); if (t) hits.push([t[0], t[1], { room: j }]); }
+          });
+          for (const c of others) {
+            const t = touching(part, c.rect);
+            if (t) hits.push([t[0], t[1], c.kind === "core" ? "core" : "unit"]);
+          }
+          for (const [a, b, beyond] of hits) out.push({ ...part, from: a, to: b, room: i, beyond });
+          for (const [a, b] of subtract(from, to, hits.map(([a, b]) => [a, b]))) {
+            if (b - a > EPS) out.push({ ...part, from: a, to: b, room: i, beyond: "outside" });
+          }
+        }
+      }
+    }
+  });
+  return out;
+}
+
+const WINDOWED = new Set<RoomKind>(["living", "bedroom", "kitchen"]);
+const DOOR_WIDTH: Record<RoomKind, number> = { living: 0.85, bedroom: 0.8, kitchen: 0.8, bathroom: 0.7, hall: 1.0, balcony: 0.8 };
+// Who a room's door opens from when no hallway touches it, best first.
+const FALLBACK: Record<RoomKind, RoomKind[]> = {
+  living: ["kitchen", "bedroom"], kitchen: ["living", "bedroom"], bedroom: ["living", "kitchen"],
+  bathroom: ["bedroom", "living", "kitchen"], hall: [], balcony: [],
+};
+const BALCONY_FROM: RoomKind[] = ["living", "kitchen", "bedroom"];
+
+const cache = new WeakMap<Apartment, Interior>();
+
+/** The apartment's walls, doors and furniture (nothing for an apartment without a room plan). */
+export function interiorOf(catalog: Catalog, apt: Apartment): Interior {
+  const hit = cache.get(apt);
+  if (hit) return hit;
+  const mine = new Set(apt.cells);
+  const others = catalog.cells.filter((c) => c.floor === apt.floor && c.tower === apt.tower && !mine.has(c.id));
+  const result = apt.rooms.length ? furnish(apt, roomPieces(apt, others)) : { walls: [], doors: [], items: [] };
+  cache.set(apt, result);
+  return result;
+}
+
+function furnish(apt: Apartment, pieces: Piece[]): Interior {
+  const kind = (i: number) => apt.rooms[i].kind;
+  const doors: (Door & { span: Span })[] = [];
+  const blocked: Rect[] = [];
+
+  // A door on piece p, opening into room p.room (or the room beyond it), near
+  // the end of a long wall closest to `towards`.
+  const addDoor = (p: Piece, width: number, intoOwn: boolean, towards?: Point) => {
+    const mid = (p.from + p.to) / 2;
+    let c = mid;
+    if (p.to - p.from > 2.2 && towards) {
+      const t = along(p.side) ? towards[0] : towards[1];
+      c = t < mid ? p.from + 0.15 + width / 2 : p.to - 0.15 - width / 2;
+    }
+    const [a, b] = ends(p, c - width / 2, c + width / 2);
+    const n = NORMAL[p.side];
+    const swing: Point = intoOwn ? [-n[0], -n[1]] : n;
+    const door = { a, b, hinge: c - p.from < p.to - c ? a : b, swing, width, span: { ...p, from: c - width / 2, to: c + width / 2 } };
+    doors.push(door);
+    // Keep the leaf's sweep clear, and a step in front on the other side.
+    const sweep = (depth: number, dir: Point): Rect => {
+      const [p0, p1] = [a, b].map(([x, y]): Point => [x + dir[0] * depth, y + dir[1] * depth]);
+      const xs = [a[0], b[0], p0[0], p1[0]], ys = [a[1], b[1], p0[1], p1[1]];
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    };
+    blocked.push(sweep(width + 0.05, swing), sweep(0.7, [-swing[0], -swing[1]]));
+    return door;
+  };
+  const shared = (i: number, j: number) =>
+    pieces.filter((p) => p.room === i && typeof p.beyond === "object" && p.beyond.room === j);
+  const longest = (list: Piece[], min: number) =>
+    list.filter((p) => p.to - p.from >= min).sort((p, q) => q.to - q.from - (p.to - p.from))[0];
+
+  // The front door: on the longest stretch of a hallway against the core,
+  // narrowed to fit a short one.
+  const fromCore = pieces.filter((p) => p.beyond === "core");
+  const entrancePiece = longest(fromCore.filter((p) => kind(p.room) === "hall"), 0.95) ?? longest(fromCore, 1.1);
+  const entrance = entrancePiece &&
+    addDoor(entrancePiece, Math.min(DOOR_WIDTH.hall, entrancePiece.to - entrancePiece.from - 0.1), true);
+  const towards: Point | undefined = entrance && [(entrance.a[0] + entrance.b[0]) / 2, (entrance.a[1] + entrance.b[1]) / 2];
+
+  // Every other room opens off a hallway, or off the room its kind falls back to.
+  apt.rooms.forEach((room, i) => {
+    if (room.kind === "hall" || room.kind === "balcony") return;
+    const width = DOOR_WIDTH[room.kind];
+    const halls = apt.rooms.flatMap((r, j) => (r.kind === "hall" ? shared(i, j) : []));
+    let piece = longest(halls, width + 0.1);
+    for (const k of FALLBACK[room.kind]) {
+      if (piece) break;
+      piece = longest(apt.rooms.flatMap((r, j) => (r.kind === k ? shared(i, j) : [])), width + 0.1);
+    }
+    if (piece) addDoor(piece, width, true, towards);
+  });
+  apt.rooms.forEach((room, i) => {
+    if (room.kind !== "balcony") return;
+    for (const k of BALCONY_FROM) {
+      const piece = longest(apt.rooms.flatMap((r, j) => (r.kind === k ? shared(i, j) : [])), DOOR_WIDTH.balcony + 0.1);
+      if (piece) {
+        addDoor(piece, DOOR_WIDTH.balcony, false);   // opens into the flat, not onto the balcony
+        break;
+      }
+    }
+  });
+
+  // Walls, each shared one once; windows along the outside of habitable rooms.
+  const walls: Wall[] = [];
+  const windows: Span[] = [];
+  const wall = (s: Span, kind: WallKind, from = s.from, to = s.to) => {
+    const [a, b] = ends(s, from, to);
+    walls.push({ a, b, kind });
+  };
+  const outside = new Map<string, Piece[]>();
+  for (const p of pieces) {
+    const k = kind(p.room);
+    if (typeof p.beyond === "object") {
+      if (p.beyond.room > p.room) wall(p, k === "balcony" || kind(p.beyond.room) === "balcony" ? "glazing" : "inner");
+      if (k === "balcony" || kind(p.beyond.room) === "balcony") windows.push(p);
+    } else if (p.beyond !== "outside") wall(p, "outer");
+    else if (k === "balcony") wall(p, "railing");
+    else if (!WINDOWED.has(k)) wall(p, "outer");
+    else {
+      const key = `${p.room}${p.side}${p.at.toFixed(2)}`;
+      outside.set(key, [...(outside.get(key) ?? []), p]);
+    }
+  }
+  for (const list of outside.values()) {
+    for (const [from, to] of merge(list.map((p) => [p.from, p.to]))) {
+      const s = { ...list[0], from, to };
+      const length = to - from;
+      if (length < 0.9) { wall(s, "outer"); continue; }
+      const n = length > 4.2 ? 2 : 1;
+      const width = Math.min(2.4, (length - 0.7 - (n - 1) * 0.6) / n);
+      let x = from + (length - (n * width + (n - 1) * 0.6)) / 2;
+      wall(s, "outer", from, x);
+      for (let k = 0; k < n; k++) {
+        wall(s, "window", x, x + width);
+        windows.push({ ...s, from: x, to: x + width });
+        const next = k < n - 1 ? x + width + 0.6 : to;
+        wall(s, "outer", x + width, next);
+        x = next;
+      }
+    }
+  }
+
+  // Door openings cut the walls they sit in.
+  const cutWalls = walls.flatMap((w) => {
+    const horizontal = near(w.a[1], w.b[1]);
+    const at = horizontal ? w.a[1] : w.a[0];
+    const [lo, hi] = horizontal ? [w.a[0], w.b[0]] : [w.a[1], w.b[1]];
+    const holes = doors.filter((d) => along(d.span.side) === horizontal && near(d.span.at, at))
+      .map((d): [number, number] => [d.span.from, d.span.to]);
+    return subtract(Math.min(lo, hi), Math.max(lo, hi), holes).filter(([a, b]) => b - a > EPS)
+      .map(([a, b]): Wall => ({ kind: w.kind, a: horizontal ? [a, at] : [at, a], b: horizontal ? [b, at] : [at, b] }));
+  });
+
+  const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked).all();
+  return { walls: cutWalls, doors: doors.map(({ a, b, hinge, swing, width }) => ({ a, b, hinge, swing, width })), items };
+}
+
+// ------------------------------------------------------------- furniture --
+
+type Align = "centre" | "start" | "end";
+interface Against { tall?: boolean; align?: Align[]; range?: [number, number]; clear?: number }
+
+/** Places furniture room by room against real walls, clear of door sweeps,
+ *  windows (for tall pieces) and what is already placed. */
+class Layout {
+  private items: Item[] = [];
+  private room = 0;
+
+  constructor(private apt: Apartment, private pieces: Piece[], private doors: Span[],
+    private windows: Span[], private blocked: Rect[]) {}
+
+  all(): Item[] {
+    const baths = this.apt.rooms.filter((r) => r.kind === "bathroom").sort((a, b) => b.area_m2 - a.area_m2);
+    this.apt.rooms.forEach((room, i) => {
+      this.room = i;
+      const main = room.rects.reduce((a, b) => (area(b) > area(a) ? b : a));
+      if (room.kind === "bedroom") this.bedroom(main);
+      else if (room.kind === "living") this.living(main);
+      else if (room.kind === "kitchen") this.kitchen(main);
+      else if (room.kind === "bathroom") this.bathroom(main, room === baths[0]);
+      else if (room.kind === "hall") this.hall(main);
+      else this.balcony(main);
+    });
+    return this.items;
+  }
+
+  /** Wall runs along side `side` of R (within `range`), minus doors and, for tall pieces, windows. */
+  private runs(R: Rect, side: Facade, tall: boolean, range?: [number, number]): [number, number][] {
+    const line = { S: R[1], N: R[3], W: R[0], E: R[2] }[side];
+    const [lo, hi] = range ?? (along(side) ? [R[0], R[2]] : [R[1], R[3]]);
+    const onLine = (s: Span) => s.side === side && near(s.at, line);
+    let runs = merge(this.pieces.filter((p) => p.room === this.room && onLine(p))
+      .map((p): [number, number] => [Math.max(p.from, lo), Math.min(p.to, hi)]).filter(([a, b]) => b - a > EPS));
+    // Doors on this line, from this room's side or the room beyond.
+    const holes = this.doors.filter((d) => along(d.side) === along(side) && near(d.at, line))
+      .map((d): [number, number] => [d.from - 0.1, d.to + 0.1]);
+    if (tall) holes.push(...this.windows.filter(onLine).map((w): [number, number] => [w.from, w.to]));
+    runs = runs.flatMap(([a, b]) => subtract(a, b, holes));
+    return runs.filter(([a, b]) => b - a > EPS);
+  }
+
+  private longestRun(R: Rect, side: Facade, tall: boolean, range?: [number, number]) {
+    return Math.max(0, ...this.runs(R, side, tall, range).map(([a, b]) => b - a));
+  }
+
+  /** The best spot for a w x d piece backed against side `side` of R, or null. */
+  private against(R: Rect, side: Facade, kind: ItemKind, w: number, d: number, o: Against = {}): Item | null {
+    const line = { S: R[1], N: R[3], W: R[0], E: R[2] }[side];
+    for (const [a, b] of this.runs(R, side, o.tall ?? false, o.range)) {
+      if (b - a < w - 1e-6) continue;
+      const prefs = (o.align ?? ["centre"]).map((k) => (k === "start" ? a : k === "end" ? b - w : (a + b - w) / 2));
+      const sweep = Array.from({ length: Math.floor((b - a - w) / 0.1) + 1 }, (_, k) => a + k * 0.1)
+        .sort((p, q) => Math.abs(p - prefs[0]) - Math.abs(q - prefs[0]));
+      for (const p of [...prefs, ...sweep]) {
+        const mid = p + w / 2;
+        const item: Item = { kind, at: along(side) ? [mid, line] : [line, mid], w, d, facing: OPPOSITE[side] };
+        if (this.fits(item, R, o.clear ?? 0)) return item;
+      }
+    }
+    return null;
+  }
+
+  /** A free-standing piece near `centre`, its width along `facing` turned clockwise. */
+  private free(R: Rect, kind: ItemKind, w: number, d: number, facing: Facade, centre: Point, margin = 0.25): Item | null {
+    const steps = [0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5, 0.75, -0.75, 1, -1];
+    for (const dx of steps) {
+      for (const dy of steps) {
+        const probe: Item = { kind, at: [0, 0], w, d, facing };
+        const [fx, fy] = NORMAL[facing];
+        probe.at = [centre[0] + dx - fx * d / 2, centre[1] + dy - fy * d / 2];
+        const r = itemRect(probe);
+        const room: Rect = [R[0] + margin, R[1] + margin, R[2] - margin, R[3] - margin];
+        if (within(r, room) && !this.blocked.some((b) => overlaps(b, r))) return probe;
+      }
+    }
+    return null;
+  }
+
+  private fits(item: Item, R: Rect, clear: number) {
+    const r = itemRect(item);
+    return within(r, R) && !this.blocked.some((b) => overlaps(b, r)) &&
+      (clear === 0 || within(itemRect(item, -item.w / 2, item.d, item.w / 2, item.d + clear), R));
+  }
+
+  private add(item: Item, clear = 0) {
+    this.items.push(item);
+    if (item.kind !== "rug") this.blocked.push(itemRect(item));
+    if (clear > 0) this.blocked.push(itemRect(item, -item.w / 2, item.d, item.w / 2, item.d + clear));
+  }
+
+  /** R's sides, the ones with the longest solid wall first. */
+  private sidesBySolid(R: Rect, skip: Facade[] = []): Facade[] {
+    return (["S", "N", "W", "E"] as Facade[]).filter((s) => !skip.includes(s))
+      .sort((a, b) => this.longestRun(R, b, true) - this.longestRun(R, a, true));
+  }
+
+  private bedroom(R: Rect) {
+    const [W, H] = [R[2] - R[0], R[3] - R[1]];
+    const bw = Math.min(W, H) >= 2.7 ? 1.6 : 0.9;
+    let bedSide: Facade | null = null;
+    for (const side of this.sidesBySolid(R)) {
+      if ((along(side) ? H : W) < 2.0 + 0.7) continue;
+      const group = this.against(R, side, "bed", bw + 1.0, 2.0, { tall: true, clear: 0.6 })
+        ?? this.against(R, side, "bed", bw + 1.0, 2.0, { clear: 0.6 });
+      if (!group) continue;
+      this.add({ ...group, w: bw }, 0.6);
+      for (const u of [-1, 1]) {
+        this.add({ ...group, kind: "nightstand", at: itemPoint(group, u * (bw / 2 + 0.27), 0), w: 0.45, d: 0.4 });
+      }
+      bedSide = side;
+      break;
+    }
+    for (const side of this.sidesBySolid(R, bedSide ? [bedSide] : [])) {
+      const run = this.longestRun(R, side, true);
+      if (run < 1.0) continue;
+      const item = this.against(R, side, "wardrobe", Math.min(2.0, run), 0.6, { tall: true, align: ["start", "end"], clear: 0.6 });
+      if (item) { this.add(item, 0.6); break; }
+    }
+    if (area(R) >= 12.5) {
+      const bright = (["S", "N", "W", "E"] as Facade[]).filter((s) => s !== bedSide)
+        .sort((a, b) => this.windowLength(R, b) - this.windowLength(R, a));
+      for (const side of bright) {
+        const desk = this.against(R, side, "desk", 1.2, 0.6);
+        if (!desk) continue;
+        const chair: Item = { kind: "chair", at: itemPoint(desk, 0, 1.1), w: 0.46, d: 0.46, facing: OPPOSITE[desk.facing] };
+        if (!within(itemRect(chair), R) || this.blocked.some((b) => overlaps(b, itemRect(chair)))) continue;
+        this.add(desk);
+        this.add(chair);
+        break;
+      }
+    }
+  }
+
+  private windowLength(R: Rect, side: Facade) {
+    const line = { S: R[1], N: R[3], W: R[0], E: R[2] }[side];
+    return this.windows.filter((w) => w.side === side && near(w.at, line)).reduce((s, w) => s + w.to - w.from, 0);
+  }
+
+  private living(R: Rect) {
+    const longX = R[2] - R[0] >= R[3] - R[1];
+    const [lo, hi] = longX ? [R[0], R[2]] : [R[1], R[3]];
+    const across = longX ? R[3] - R[1] : R[2] - R[0];
+    // A long room gets a dining end, the one nearer the room's door.
+    let lounge: [number, number] = [lo, hi];
+    let dining: Rect | null = null;
+    if (hi - lo >= 5.0 && across >= 2.8) {
+      const cut = lo + (hi - lo) * 0.56;
+      const door = this.doors.find((d) => this.onEdge(d, R));
+      const doorAt = door ? (door.from + door.to) / 2 : lo;
+      const doorAlong = door && along(door.side) === longX ? doorAt : door ? door.at : lo;
+      const loungeFirst = doorAlong > (lo + hi) / 2;
+      lounge = loungeFirst ? [lo, cut] : [hi - (cut - lo), hi];
+      const d0 = loungeFirst ? lounge[1] : lo, d1 = loungeFirst ? hi : lounge[0];
+      dining = longX ? [d0, R[1], d1, R[3]] : [R[0], d0, R[2], d1];
+    }
+    const longSides: Facade[] = longX ? ["S", "N"] : ["W", "E"];
+    longSides.sort((a, b) => this.longestRun(R, b, true, lounge) - this.longestRun(R, a, true, lounge));
+    for (const side of longSides) {
+      const sofaW = Math.min(2.4, Math.max(1.8, lounge[1] - lounge[0] - 0.8));
+      const sofa = this.against(R, side, "sofa", sofaW, 0.92, { range: lounge });
+      if (!sofa) continue;
+      this.add({ ...sofa, kind: "rug", at: itemPoint(sofa, 0, 0.6), w: sofaW + 0.4, d: 1.75 });
+      this.add(sofa);
+      if (across >= 3.0) {
+        const table: Item = { ...sofa, kind: "coffee_table", at: itemPoint(sofa, 0, 1.3), w: 1.0, d: 0.55 };
+        if (within(itemRect(table), R)) this.add(table);
+        const c = along(side) ? sofa.at[0] : sofa.at[1];
+        const tv = this.against(R, OPPOSITE[side], "tv_unit", 1.8, 0.45, { range: [c - 1.5, c + 1.5] });
+        if (tv) this.add(tv);
+      }
+      // An armchair at the sofa's freer end, turned towards the table.
+      for (const u of [1, -1]) {
+        const centre = itemPoint(sofa, u * (sofaW / 2 + 0.6), 1.3);
+        const facing = this.facingTowards(centre, itemPoint(sofa, 0, 1.3));
+        const chair = this.free(R, "armchair", 0.85, 0.85, facing, centre, 0.05);
+        if (chair && Math.hypot(chair.at[0] - centre[0], chair.at[1] - centre[1]) < 0.9) { this.add(chair); break; }
+      }
+      break;
+    }
+    if (dining) this.diningTable(dining, longX);
+    for (const side of this.sidesBySolid(R)) {          // a plant in a free corner
+      const pot = this.against(R, side, "plant", 0.5, 0.5, { align: ["start", "end"] });
+      if (pot) { this.add(pot); break; }
+    }
+  }
+
+  private diningTable(R: Rect, longX: boolean) {
+    const centre: Point = [(R[0] + R[2]) / 2, (R[1] + R[3]) / 2];
+    for (const [tw, td] of [[1.6, 0.9], [1.2, 0.8]]) {
+      const item = this.free(R, "dining", tw, td + 1.1, longX ? "N" : "E", centre, 0.15);
+      if (item) { this.add(item); return; }
+    }
+  }
+
+  private onEdge(d: Span, R: Rect) {
+    return sides(R).some((s) => s.side === d.side && near(s.at, d.at) && d.from > s.from - EPS && d.to < s.to + EPS);
+  }
+
+  private facingTowards(from: Point, to: Point): Facade {
+    const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "E" : "W") : dy > 0 ? "N" : "S";
+  }
+
+  private kitchen(R: Rect) {
+    for (const side of this.sidesBySolid(R)) {
+      const run = this.longestRun(R, side, true);
+      if (run < 1.9) continue;
+      const total = Math.min(run, 4.2);
+      const group = this.against(R, side, "kitchen", total, 0.62, { tall: true, align: ["start", "end"], clear: 0.9 });
+      if (!group) continue;
+      this.add({ ...group, kind: "fridge", at: itemPoint(group, total / 2 - 0.36, 0), w: 0.7, d: 0.66 });
+      this.add({ ...group, at: itemPoint(group, -0.36, 0), w: total - 0.72 }, 0.9);
+      break;
+    }
+    const longX = R[2] - R[0] >= R[3] - R[1];
+    const centre: Point = [(R[0] + R[2]) / 2, (R[1] + R[3]) / 2];
+    const table = this.free(R, "dining", 1.2, 0.8 + 1.1, longX ? "N" : "E", centre, 0.1)
+      ?? this.free(R, "dining", 1.2, 0.8 + 1.1, longX ? "E" : "N", centre, 0.1);
+    if (table) this.add(table);
+  }
+
+  private bathroom(R: Rect, main: boolean) {
+    const [W, H] = [R[2] - R[0], R[3] - R[1]];
+    let wet: Item | null = null;
+    if (main) {
+      for (const side of this.sidesBySolid(R)) {
+        if ((along(side) ? H : W) < 0.75 + 0.55) continue;
+        wet = this.against(R, side, "bath", 1.7, 0.75, { align: ["end", "start"] });
+        if (wet) break;
+      }
+    }
+    if (!wet) {
+      for (const side of this.sidesBySolid(R)) {
+        wet = this.against(R, side, "shower", 0.9, 0.9, { align: ["end", "start"] });
+        if (wet) break;
+      }
+    }
+    if (wet) this.add(wet);
+    for (const [kind, w, d, clear] of [["toilet", 0.4, 0.66, 0.4], ["basin", 0.6, 0.46, 0.5], ["washer", 0.6, 0.6, 0.5]] as const) {
+      if (kind === "washer" && (!main || area(R) < 4.5)) continue;
+      for (const side of this.sidesBySolid(R)) {
+        const item = this.against(R, side, kind, w, d, { align: ["start", "end", "centre"], clear });
+        if (item) { this.add(item, clear); break; }
+      }
+    }
+  }
+
+  private hall(R: Rect) {
+    const [W, H] = [R[2] - R[0], R[3] - R[1]];
+    for (const side of this.sidesBySolid(R)) {
+      const across = along(side) ? H : W;
+      const d = across >= 1.6 ? 0.6 : across >= 1.25 ? 0.35 : 0;
+      const run = this.longestRun(R, side, true);
+      if (!d || run < 0.9) continue;
+      const item = this.against(R, side, "hall_storage", Math.min(d > 0.5 ? 2.0 : 1.2, run), d,
+        { tall: true, align: ["start", "end"], clear: 0.7 });
+      if (item) { this.add(item, 0.7); break; }
+    }
+  }
+
+  private balcony(R: Rect) {
+    const longX = R[2] - R[0] >= R[3] - R[1];
+    const across = longX ? R[3] - R[1] : R[2] - R[0];
+    const centre: Point = [(R[0] + R[2]) / 2, (R[1] + R[3]) / 2];
+    if (across >= 1.2) {
+      const set = this.free(R, "bistro", 1.3, 0.66, longX ? "N" : "E", centre, 0.08);
+      if (set) this.add(set);
+    }
+    for (const side of (longX ? ["N", "S"] : ["E", "W"]) as Facade[]) {
+      const pots = (["start", "end"] as Align[]).map((a) => this.against(R, side, "plant", 0.42, 0.42, { align: [a] }));
+      for (const pot of pots) if (pot && !this.blocked.some((b) => overlaps(b, itemRect(pot)))) this.add(pot);
+      if (pots.some(Boolean)) break;
+    }
+  }
+}

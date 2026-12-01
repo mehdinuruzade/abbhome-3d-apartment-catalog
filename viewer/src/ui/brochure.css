@@ -1,0 +1,47 @@
+/* The printable apartment brochure (Brochure.tsx): one A4 page. */
+@page { size: A4; margin: 12mm; }
+
+.brochure {
+  max-width: 186mm; margin: 0 auto; padding: 16px; display: grid; gap: 14px; color: #1f2328; background: #fff;
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+html:has(.brochure), body:has(.brochure) { background: #fff; height: auto; }
+.brochure h1 { margin: 2px 0; font-size: 26px; }
+.brochure h2 { margin: 0 0 6px; font-size: 11px; font-weight: 700; color: #59636e; text-transform: uppercase; letter-spacing: 0.05em; }
+.brochure header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px;
+  border-bottom: 2px solid #1f5fd6; padding-bottom: 10px; }
+.brochure header p { margin: 0; }
+.brochure .eyebrow { color: #59636e; font-size: 12px; }
+.brochure-price { display: grid; justify-items: end; gap: 4px; }
+.brochure-price strong { font-size: 22px; }
+.brochure-top { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; align-items: start; }
+.brochure-top:not(:has(figure)) { grid-template-columns: 1fr; }
+.brochure figure { margin: 0; }
+.brochure figure img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; display: block; }
+.brochure figcaption { font-size: 10px; color: #59636e; margin-top: 3px; }
+.brochure .facts { grid-template-columns: 1fr 1fr; }
+.brochure .facts .wide { grid-column: 1 / -1; }
+.brochure .facts dd { font-size: 14px; }
+.brochure .facts .wide dd { font-size: 12px; font-weight: 400; }
+.brochure-plan .plan { max-height: 92mm; background: #fbfaf7; }
+.brochure-bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.brochure .rooms tr.total td { font-weight: 700; border-bottom: 0; }
+.brochure .minimap { max-height: 60mm; }
+.brochure footer { display: flex; justify-content: space-between; gap: 16px; border-top: 1px solid #d0d7de; padding-top: 8px; font-size: 11.5px; }
+.brochure footer p { margin: 0; }
+.brochure footer { align-items: center; }
+.brochure-apply { display: grid; gap: 3px; }
+.brochure-apply h2 { margin: 0; }
+.brochure-link { word-break: break-all; font-size: 12.5px; }
+.brochure-qr { width: 30mm; height: 30mm; flex: none; }
+.brochure .print-button { justify-self: start; }
+.brochure .hint-line { margin: -8px 0 0; font-size: 12px; color: #59636e; }
+
+@media print {
+  .brochure { padding: 0; max-width: none; }
+  .brochure .print-button { display: none; }
+  .brochure section, .brochure footer { break-inside: avoid; }
+}
+@media (max-width: 600px) {
+  .brochure-top, .brochure-bottom { grid-template-columns: 1fr; }
+}

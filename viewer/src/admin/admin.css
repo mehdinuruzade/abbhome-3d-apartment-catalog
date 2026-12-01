@@ -1,0 +1,47 @@
+/* The sales back office (AdminApp.tsx): a plain scrolling page. */
+html:has(.admin), body:has(.admin) { height: auto; background: #f3f4f6; }
+@media (prefers-color-scheme: dark) { html:has(.admin), body:has(.admin) { background: #0d1117; } }
+.admin { min-height: 100vh; }
+.admin-bar {
+  position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--panel-border); backdrop-filter: blur(8px);
+}
+.admin-bar nav { display: flex; gap: 2px; }
+.admin-bar nav button { background: none; border-radius: 0; border-bottom: 2px solid transparent; }
+.admin-bar nav button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+.admin-bar a { color: var(--accent); }
+.admin .lang { border-left: 0; padding-left: 0; }
+.spacer { flex: 1; }
+.admin main { padding: 16px; display: grid; gap: 12px; max-width: 1400px; margin: 0 auto; }
+.card { background: var(--panel); border: 1px solid var(--panel-border); border-radius: var(--radius); padding: 12px; }
+.card h3 { margin: 0 0 10px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.admin-login { max-width: 320px; display: grid; gap: 10px; margin: 60px auto; }
+.admin-login label, .admin-filters label, .bulk-bar label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.admin input:not([type="checkbox"]), .admin select { background: var(--control); border: 0; border-radius: 8px; padding: 6px 8px; font: inherit; color: inherit; }
+.admin-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 4px; }
+.bulk-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; position: sticky; top: 56px; z-index: 4; }
+.bulk-bar input { width: 110px; }
+a.button { display: inline-block; padding: 6px 12px; border-radius: 8px; background: var(--control); color: inherit; text-decoration: none; }
+.table-wrap { overflow-x: auto; padding: 0; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.admin-table th { position: sticky; top: 0; text-align: left; font-size: 11.5px; color: var(--muted); padding: 8px; background: var(--panel); border-bottom: 1px solid var(--panel-border); white-space: nowrap; }
+.admin-table td { padding: 4px 8px; border-bottom: 1px solid var(--panel-border); white-space: nowrap; }
+.admin-table tr.picked td { background: var(--accent-soft); }
+.admin-table .muted { font-size: 11px; }
+.admin-table input.price { width: 96px; text-align: right; }
+.admin-table input.note { width: 160px; }
+.admin-table td.message { white-space: normal; min-width: 220px; max-width: 360px; }
+.status-select { box-shadow: inset 4px 0 0 var(--status); }
+.analytics { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+.funnel-row { display: grid; grid-template-columns: 150px 1fr 40px; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px; }
+.funnel-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.bar { height: 12px; background: var(--control); border-radius: 6px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 6px; }
+svg.daily { width: 100%; height: auto; }
+svg.daily rect { fill: var(--accent); }
+svg.daily text { font-size: 7px; fill: var(--muted); }
+@media (max-width: 719px) {
+  .admin main { padding: 10px; }
+  .bulk-bar { position: static; }
+  .funnel-row { grid-template-columns: 110px 1fr 32px; }
+}

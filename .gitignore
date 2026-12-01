@@ -1,0 +1,17 @@
+# Installed packages and build output
+node_modules/
+viewer/dist/
+
+# The demo server's stored applications and analytics (never commit visitors' data)
+server/data/
+
+# Blender backups and Python caches
+*.blend1
+__pycache__/
+*.pyc
+
+# System and editor files
+.DS_Store
+*.log
+.env
+.env.*

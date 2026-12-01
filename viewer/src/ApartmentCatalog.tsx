@@ -1,0 +1,599 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { setAnalyticsUrl, track, trackFilters } from "./analytics";
+import { loadCatalog, refreshSales, type Catalog } from "./catalog/catalog";
+import { API_URL, ENQUIRY_URL, PARENT_ORIGIN } from "./config";
+import { useFavourites } from "./catalog/favourites";
+import { isFiltering, matches, openFilters, type Filters } from "./catalog/filters";
+import type { Apartment } from "./catalog/types";
+import { roomName, setLang, useLang, useT, type Lang } from "./i18n";
+import { clock, localNow, sunDay } from "./sun/solar";
+import { SUN_STUDY } from "./sun/study";
+import {
+  BuildingViewer, CAMERA_PRESETS, type CameraCommands, type CameraPreset, type Hover, type PickKind, type PointerInfo,
+} from "./viewer/BuildingViewer";
+import { Breadcrumb } from "./ui/Breadcrumb";
+import { CameraBar } from "./ui/CameraBar";
+import { ComparePanel } from "./ui/ComparePanel";
+import { DetailsPanel, floorNeighbours, sameLayoutOn } from "./ui/DetailsPanel";
+import { FilterPanel } from "./ui/FilterPanel";
+import { FloorPicker } from "./ui/FloorPicker";
+import { LoadingScreen, useModelDownload } from "./ui/Loader";
+import { SunStudyPanel } from "./ui/SunStudyPanel";
+import { InsideControls, MiniPlan } from "./ui/InsidePanel";
+import { Tooltip } from "./ui/Tooltip";
+import { AvailabilityGrid } from "./ui/AvailabilityGrid";
+import { ModuleBar, type Module } from "./ui/ModuleBar";
+import { LocationMap } from "./ui/LocationMap";
+import { ApplyFlow, mockUser, type CatalogUser, type PurchaseRoute } from "./ui/ApplyFlow";
+import { takeSnapshot } from "./viewer/Snapshot";
+import type { Finish } from "./viewer/Interiors";
+import { balconyOf, type InsideMode } from "./viewer/Inside";
+import { useUrlParam } from "./useUrlParam";
+import { SHOT_KEY } from "./ui/brochureKey";
+// A stand-in for the start screen: a frame from the 3D model. A real marketing render should replace it.
+import poster from "./assets/poster.jpg";
+
+export interface ApartmentCatalogProps {
+  /** Folder holding cells.json and apartments.json, with a trailing slash. */
+  dataUrl?: string;
+  modelUrl?: string;
+  /** The live data API, with a trailing slash: GET <apiUrl>apartments gives
+   *  statuses and prices, POST <apiUrl>events takes analytics. null: read-only
+   *  from apartments.json. */
+  apiUrl?: string | null;
+  /** The logged-in ABB Home user, or null when logged out. Leave it out only
+   *  in the standalone demo, where a mock login stands in. */
+  user?: CatalogUser | null;
+  /** Apply was pressed while logged out: show the site's login. Once the
+   *  visitor is in, pass `user` and the Apply flow carries on where it was. */
+  onLoginRequired?: (apt: Apartment) => void;
+  /** The application: the apartment, cash or mortgage, and the user. The
+   *  host takes it from there. Leave it out to post it to `enquiryUrl`. */
+  onEnquire?: (apt: Apartment, route: PurchaseRoute, user: CatalogUser) => void;
+  /** Where applications go without `onEnquire` (JSON POST). Default: <apiUrl>leads when that API answers. */
+  enquiryUrl?: string | null;
+  /** The language, set by the host (otherwise the visitor's choice, then the browser's). */
+  lang?: Lang;
+  /** An apartment was opened (or closed, null) in the catalog. */
+  onApartmentChange?: (apt: Apartment | null) => void;
+}
+
+export type { CatalogUser, PurchaseRoute };
+
+const Brochure = lazy(() => import("./ui/Brochure"));
+
+/** The interactive catalog: drop this into a page that gives it a size. A
+ *  loading screen covers it until the model is in the scene. With
+ *  `?brochure=<id>` in the address it shows that apartment's printable page. */
+export function ApartmentCatalog(props: ApartmentCatalogProps) {
+  useEffect(() => { if (props.lang) setLang(props.lang); }, [props.lang]);
+  const brochure = useMemo(() => new URLSearchParams(location.search).get("brochure"), []);
+  return brochure ? <BrochurePage {...props} id={brochure} /> : <CatalogLoader {...props} />;
+}
+
+function useCatalog(dataUrl: string, apiUrl: string | null) {
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setAnalyticsUrl(null);
+    loadCatalog(dataUrl, apiUrl).then(
+      (c) => {
+        // Without an answer from the API: read-only, and no events sent into the void.
+        if (c.live) setAnalyticsUrl(apiUrl);
+        if (live) setCatalog(c);
+      },
+      (e: Error) => live && setError(e.message),
+    );
+    return () => { live = false; };
+  }, [dataUrl, apiUrl]);
+  return { catalog, error };
+}
+
+function BrochurePage({ dataUrl = "/", apiUrl = API_URL, id }: ApartmentCatalogProps & { id: string }) {
+  const { catalog, error } = useCatalog(dataUrl, apiUrl);
+  if (error) return <div className="catalog-status">{error}</div>;
+  return catalog && <Suspense fallback={null}><Brochure catalog={catalog} id={id} /></Suspense>;
+}
+
+function CatalogLoader({ dataUrl = "/", modelUrl = "/building.glb", apiUrl = API_URL, enquiryUrl = ENQUIRY_URL, ...host }:
+  ApartmentCatalogProps) {
+  const { catalog, error } = useCatalog(dataUrl, apiUrl);
+  const [ready, setReady] = useState(false);
+  const model = useModelDownload(modelUrl);
+  const onReady = useCallback(() => setReady(true), []);
+  const stage = !catalog ? "data" : !model.url ? "model" : "preparing";
+  return (
+    <div className="catalog-root">
+      {catalog && model.url && (
+        <CatalogView catalog={catalog} modelUrl={model.url} host={host} onReady={onReady}
+          api={catalog.live ? apiUrl : null} enquiryUrl={enquiryUrl ?? (catalog.live && apiUrl ? `${apiUrl}leads` : null)} />
+      )}
+      <LoadingScreen stage={stage} progress={stage === "data" ? null : model.progress} done={ready} error={error} poster={poster} />
+    </div>
+  );
+}
+
+/** `?study=2026-06-21T10:30` (or just the date): the sun study's date and time. */
+function parseStudy(value: string | null) {
+  const m = value && /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(value);
+  if (!m) return null;
+  return { date: m[1], minutes: m[2] ? +m[2] * 60 + +m[3] : null };
+}
+
+const REDUCED_MOTION = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
+const TOUCH_HINT_KEY = "catalog-touch-hint";
+
+const sameTarget = (a: Hover | null, b: Hover) =>
+  !!a && a.tower === b.tower && a.floor === b.floor && (a.apt?.id ?? null) === (b.apt?.id ?? null);
+
+/** Keys typed into a field are the field's, not the catalog's. */
+const typing = (e: KeyboardEvent) => {
+  const el = e.target as HTMLElement | null;
+  return !!el && (el.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName));
+};
+
+/** In an iframe on the host page (PARENT_ORIGIN set): a message to it, about an apartment. */
+const inHost = PARENT_ORIGIN !== null && window.parent !== window;
+function tellHost(type: "enquire" | "open", apt: Apartment) {
+  window.parent.postMessage({
+    type: `catalog:${type}`,
+    apartment: { id: apt.id, number: apt.number, tower: apt.tower, floor: apt.floor, type: apt.type,
+      area_m2: apt.area_m2, rooms: apt.room_count, status: apt.status, price: apt.price },
+    link: location.href,
+  }, PARENT_ORIGIN!);
+}
+
+type HostProps = Pick<ApartmentCatalogProps, "user" | "onLoginRequired" | "onEnquire" | "onApartmentChange">;
+
+function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
+  catalog: Catalog; modelUrl: string; host: HostProps; onReady: () => void; api: string | null; enquiryUrl: string | null;
+}) {
+  const { onEnquire, onLoginRequired, onApartmentChange } = host;
+  const t = useT();
+  const lang = useLang();
+  // Live statuses and prices: fetched again when the tab comes back into view
+  // and every minute; a change bumps `sales`, which everything that shows a
+  // status or price depends on.
+  const [sales, setSales] = useState(0);
+  useEffect(() => {
+    if (!api) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") refreshSales(catalog, api).then((changed) => changed && setSales((n) => n + 1));
+    };
+    const timer = setInterval(refresh, 60_000);
+    addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(timer);
+      removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [catalog, api]);
+  useEffect(() => track("session_started"), []);
+  // Applying: the apartment, and who is logged in: the host's user, or in the standalone demo a mock one.
+  const [applying, setApplying] = useState<Apartment | null>(null);
+  const [demoUser, setDemoUser] = useState<CatalogUser | null>(mockUser);
+  const hostLogin = host.user !== undefined;
+  const user = hostLogin ? host.user ?? null : demoUser;
+  // What the pointer is on, where, and whether it's a tap's preview (phones).
+  const [hover, setHover] = useState<Hover | null>(null);
+  const [pointer, setPointer] = useState<PointerInfo | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const [listHover, setListHover] = useState<Apartment | null>(null);
+  // A tower or floor pointed at in the floor list: shown on the building like a hover there.
+  const [stripHover, setStripHover] = useState<Hover | null>(null);
+  const [selectedId, setSelectedId] = useUrlParam("apt");
+  const [floorParam, setFloorParam] = useUrlParam("floor");
+  const [towerParam, setTowerParam] = useUrlParam("tower");
+  const [timeParam, setTimeParam] = useUrlParam("time");
+  const [viewParam, setViewParam] = useUrlParam("view");
+  const [studyParam, setStudyParam] = useUrlParam("study");
+  const [comparing, setComparing] = useState(false);
+  const [insideParam, setInsideParam] = useUrlParam("inside");
+  const [finishParam, setFinishParam] = useUrlParam("finish");
+
+  // The sun study: its date and time (null when off, kept in the address bar),
+  // whether its sun has set, and whether to tint sunlit sides.
+  const study = useMemo(() => parseStudy(studyParam), [studyParam]);
+  const studyStart = useRef(study?.minutes ?? null);
+  const studyDate = study?.date ?? null;
+  const [studyNight, setStudyNight] = useState(false);
+  const [highlight, setHighlight] = useState(true);
+  const studying = studyDate !== null;
+  const setStudyDate = useCallback((date: string | null) => {
+    setStudyParam(date === null ? null : studyStart.current === null ? date : `${date}T${clock(studyStart.current)}`);
+  }, [setStudyParam]);
+  const onStudyMinutes = useCallback((m: number) => {
+    studyStart.current = m;
+    if (studyDate) setStudyParam(`${studyDate}T${clock(m)}`);
+  }, [studyDate, setStudyParam]);
+  const time = studying ? (studyNight ? "night" : "day") : timeParam === "night" ? "night" : "day";
+  const today = useMemo(() => localNow().date, []);
+  const sunDate = studyDate ?? today;
+  const [lat, lon] = catalog.site.pin;
+  const day = useMemo(() => sunDay(sunDate, lat, lon), [sunDate, lat, lon]);
+  const sun = useMemo(() => ({ day, date: sunDate }), [day, sunDate]);
+  const sunStudy = useMemo(() => (studying ? { day, highlight } : null), [studying, day, highlight]);
+  useEffect(() => {
+    SUN_STUDY.on = studying;
+    if (!studying) setStudyNight(false);
+  }, [studying]);
+
+  const open = useMemo(() => openFilters(catalog.apartments), [catalog]);
+  const [filters, setFilters] = useState<Filters>(open);
+  const [showStatus, setShowStatus] = useState(false);
+
+  const selected = (selectedId && catalog.apartmentById.get(selectedId)) || null;
+  // Inside the selected apartment: `?inside=dollhouse`, `balcony` or a room's index.
+  const inside: InsideMode | null = !selected || !selected.rooms.length || insideParam === null ? null
+    : insideParam === "dollhouse" ? "dollhouse"
+      : insideParam === "balcony" ? (balconyOf(selected) >= 0 ? "balcony" : "dollhouse")
+        : /^\d+$/.test(insideParam) && +insideParam < selected.rooms.length ? +insideParam : null;
+  const finish: Finish = finishParam === "dark" ? "dark" : "light";
+  const setInside = useCallback((m: InsideMode | null) => {
+    setInsideParam(m === null ? null : String(m));
+    setHover(null);
+  }, [setInsideParam]);
+  const insideRef = useRef(inside);
+  insideRef.current = inside;
+  // The tower in focus; a floor view needs one (the selected apartment's, else tower A).
+  const tower = catalog.towerById.has(towerParam ?? "") ? towerParam
+    : floorParam ? selected?.tower ?? catalog.towers[0].id : null;
+  const level = catalog.floors.find((f) => String(f.floor) === floorParam) ?? null;
+  const floor = tower !== null ? level?.floor ?? null : null;
+  const sorted = useMemo(() => [...catalog.apartments].sort((a, b) =>
+    a.tower.localeCompare(b.tower) || a.floor - b.floor || a.number.localeCompare(b.number)), [catalog]);
+  const matching = useMemo(() => sorted.filter((a) => matches(a, filters)), [sorted, filters, sales]);
+  const filtering = isFiltering(filters, open);
+  const highlighted = filtering || showStatus ? matching : null;
+  const favourites = useFavourites();
+  const saved = useMemo(() => favourites.flatMap((id) => catalog.apartmentById.get(id) ?? []), [catalog, favourites]);
+  const preset = (CAMERA_PRESETS as string[]).includes(viewParam ?? "") ? viewParam as CameraPreset : null;
+  // The availability grid (opened to pick an apartment to look inside, or not), and the Location module.
+  const [grid, setGrid] = useState<null | "browse" | "inside">(null);
+  const [locating, setLocating] = useState(false);
+
+  // ---- sales: enquiries, the brochure, and what the visitor does (analytics)
+  // Apply: in an iframe the host page takes over at once; otherwise the Apply
+  // flow (login, cash or mortgage) runs here and hands the result to
+  // onEnquire, or posts it to enquiryUrl. With neither, no button.
+  const enquire = inHost && !onEnquire
+    ? (apt: Apartment) => { track("enquiry_started", apt.id, "host"); tellHost("enquire", apt); }
+    : onEnquire || enquiryUrl ? (apt: Apartment) => setApplying(apt) : undefined;
+  const submitApplication = useCallback(async (apt: Apartment, route: PurchaseRoute, who: CatalogUser) => {
+    if (onEnquire) {
+      onEnquire(apt, route, who);
+      return true;
+    }
+    try {
+      const res = await fetch(enquiryUrl!, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apartment: apt.id, route, user: { id: who.id, name: who.name }, link: location.href, lang }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, [onEnquire, enquiryUrl, lang]);
+  const openBrochure = useCallback((apt: Apartment) => {
+    // Open the tab at once (a pop-up blocker allows it only straight from the
+    // click), then hand it a picture of the current view and the address.
+    const tab = window.open("", "_blank");
+    track("brochure_opened", apt.id);
+    takeSnapshot().then((url) => {
+      try { localStorage.setItem(SHOT_KEY, JSON.stringify({ id: apt.id, url })); } catch { /* too big or blocked */ }
+      const u = new URL(location.href);
+      for (const k of ["inside", "view", "study"]) u.searchParams.delete(k);
+      u.searchParams.set("brochure", apt.id);
+      u.searchParams.set("lang", lang);
+      if (tab) tab.location.href = u.toString();
+      else location.href = u.toString();
+    });
+  }, [lang]);
+  const changeFilters = useCallback((f: Filters) => {
+    setFilters(f);
+    trackFilters((Object.keys(f) as (keyof Filters)[]).filter((k) => f[k] !== open[k]).join(","));
+  }, [open]);
+  useEffect(() => {
+    onApartmentChange?.(selected);
+    if (!selected) return;
+    track("apartment_opened", selected.id);
+    if (inHost) tellHost("open", selected);
+  }, [selected?.id]);
+  useEffect(() => { if (inside !== null && selected) track("inside_opened", selected.id, String(inside)); }, [inside === null, selected?.id]);
+  const floorsWithFlats = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of catalog.apartments) set.add(`${a.tower}${a.floor}`);
+    return set;
+  }, [catalog]);
+
+  // ---- moving between levels: complex, tower, floor, apartment
+  const floorRef = useRef(floor);
+  floorRef.current = floor;
+  const select = useCallback((apt: Apartment) => {
+    setSelectedId(apt.id);
+    setTowerParam(apt.tower);
+    if (floorRef.current !== null) setFloorParam(String(apt.floor));   // floor view follows to its floor
+    setListHover(null);
+    setInsideParam(null);
+  }, [setSelectedId, setTowerParam, setFloorParam, setInsideParam]);
+  const focusTower = useCallback((id: string | null) => {
+    setInsideParam(null);
+    setSelectedId(null);
+    setTowerParam(id);
+    setFloorParam(null);
+  }, [setSelectedId, setTowerParam, setFloorParam, setInsideParam]);
+  const showFloor = useCallback((n: number | null, id?: string) => {
+    setInsideParam(null);
+    if (id) setTowerParam(id);
+    setFloorParam(n === null ? null : String(n));
+  }, [setTowerParam, setFloorParam, setInsideParam]);
+  const pickFloor = useCallback((n: number | null) => {
+    if (selected && selected.floor !== n) setSelectedId(null);
+    showFloor(n);
+  }, [selected, setSelectedId, showFloor]);
+  const back = useCallback(() => {
+    if (inside !== null) setInside(inside === "dollhouse" ? null : "dollhouse");
+    else if (selected) setSelectedId(null);
+    else if (floor !== null) setFloorParam(null);
+    else if (tower !== null) focusTower(null);
+  }, [inside, setInside, selected, floor, tower, setSelectedId, setFloorParam, focusTower]);
+  // The host page can open an apartment without reloading the 3D: postMessage
+  // { type: "catalog:show", id: "B-F07-2A" } from PARENT_ORIGIN (others are ignored).
+  useEffect(() => {
+    if (!inHost) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== PARENT_ORIGIN || e.data?.type !== "catalog:show") return;
+      const apt = catalog.apartmentById.get(String(e.data.id));
+      if (apt) select(apt);
+    };
+    addEventListener("message", onMessage);
+    return () => removeEventListener("message", onMessage);
+  }, [catalog, select]);
+
+  // ---- hover and picks in the scene
+  const pinnedRef = useRef(false);
+  pinnedRef.current = pinned;
+  const hoverRef = useRef<Hover | null>(null);
+  hoverRef.current = hover;
+  const [touchHint, setTouchHint] = useState(() => {
+    try { return TOUCH && !localStorage.getItem(TOUCH_HINT_KEY); } catch { return false; }
+  });
+  const dismissTouchHint = useCallback(() => {
+    setTouchHint(false);
+    try { localStorage.setItem(TOUCH_HINT_KEY, "1"); } catch { /* storage blocked */ }
+  }, []);
+  const onHover = useCallback((h: Hover | null, p: PointerInfo | null) => {
+    setPinned(false);
+    setHover(h);
+    setPointer(p);
+  }, []);
+  const openTarget = useCallback((h: Hover, kind: PickKind) => {
+    if (h.floor === null) focusTower(h.tower);
+    else if (kind === "double") {
+      if (h.apt) select(h.apt);
+      if (floorsWithFlats.has(`${h.tower}${h.floor}`)) showFloor(h.floor, h.tower);
+    } else if (h.apt) select(h.apt);
+  }, [focusTower, select, showFloor, floorsWithFlats]);
+  const onPick = useCallback((h: Hover, kind: PickKind, p: PointerInfo, touch: boolean) => {
+    // A tap first previews (the tooltip stays, with buttons); the same tap again opens.
+    if (touch && !(pinnedRef.current && sameTarget(hoverRef.current, h))) {
+      setHover(h);
+      setPointer(p);
+      setPinned(true);
+      dismissTouchHint();
+      return;
+    }
+    setPinned(false);
+    setHover(null);
+    openTarget(h, kind);
+  }, [openTarget, dismissTouchHint]);
+  const closeTip = () => {
+    setPinned(false);
+    setHover(null);
+  };
+
+  // ---- the camera
+  const [reset, setReset] = useState(0);
+  const [north, setNorth] = useState(0);
+  const [interacted, setInteracted] = useState(false);
+  const needle = useRef<SVGGElement>(null);
+  const marker = useRef<SVGGElement>(null);
+  useEffect(() => {
+    if (interacted) return;
+    const stop = () => setInteracted(true);
+    const events = ["pointerdown", "wheel", "keydown"] as const;
+    events.forEach((e) => addEventListener(e, stop, { once: true, passive: true }));
+    return () => events.forEach((e) => removeEventListener(e, stop));
+  }, [interacted]);
+  // Moving the camera by hand leaves the preset's view, so a copied link no longer claims it.
+  const onUserMove = useCallback(() => setViewParam(null), [setViewParam]);
+  const camera: CameraCommands = useMemo(() => ({
+    preset, reset, north, needle, onUserMove, marker,
+    autoRotate: !interacted && !REDUCED_MOTION && tower === null && !selected && !preset && !locating,
+  }), [preset, reset, north, onUserMove, interacted, tower, selected, locating]);
+
+  // ---- the keyboard: Escape steps back; arrows step floors and apartments.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (typing(e) || e.altKey || e.ctrlKey || e.metaKey || comparing || grid) return;
+      if (locating) {
+        if (e.key === "Escape") setLocating(false);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (pinnedRef.current) closeTip();
+        else back();
+        return;
+      }
+      const dir = { ArrowUp: 1, ArrowDown: -1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (dir === undefined || insideRef.current !== null) return;
+      const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+      e.preventDefault();
+      if (vertical) {
+        if (selected) {
+          const other = sameLayoutOn(catalog, selected, selected.floor + dir);
+          if (other) select(other);
+        } else if (tower !== null) {
+          const floors = catalog.floors.map((f) => f.floor).filter((n) => floorsWithFlats.has(`${tower}${n}`));
+          const next = floor === null ? (dir > 0 ? floors[0] : floors[floors.length - 1]) : floor + dir;
+          if (floors.includes(next)) showFloor(next);
+        }
+      } else if (selected) {
+        const { prev, next } = floorNeighbours(catalog, selected);
+        select(dir > 0 ? next : prev);
+      } else if (floor !== null && tower !== null) {
+        const here = sorted.filter((a) => a.tower === tower && a.floor === floor);
+        if (here.length) select(dir > 0 ? here[0] : here[here.length - 1]);
+      } else {
+        const ids = catalog.towers.map((x) => x.id);
+        const i = tower === null ? (dir > 0 ? -1 : ids.length) : ids.indexOf(tower);
+        focusTower(ids[(i + dir + ids.length) % ids.length]);
+      }
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [catalog, sorted, selected, floor, tower, back, select, showFloor, focusTower, floorsWithFlats, comparing, grid, locating]);
+
+  // ---- counts for the strip and the tooltip
+  const counted = useMemo(() => (filtering ? matching : catalog.apartments.filter((a) => a.status === "available")),
+    [filtering, matching, catalog, sales]);
+  const availableIn = useCallback((h: Hover) => {
+    const list = catalog.apartments.filter((a) => a.tower === h.tower && (h.floor === null || a.floor === h.floor));
+    if (h.floor !== null && list.length === 0) return null;
+    return list.filter((a) => a.status === "available").length;
+  }, [catalog]);
+  const sceneHover = useMemo(
+    () => (listHover ? { tower: listHover.tower, floor: listHover.floor, apt: listHover } : stripHover ?? hover),
+    [listHover, stripHover, hover]);
+  const previewStrip = useCallback((id: string | null, n: number | null) =>
+    setStripHover(id === null ? null : { tower: id, floor: n, apt: null }), []);
+  // A tap on a phone has no pointer leaving afterwards: the preview ends with the move it made.
+  useEffect(() => setStripHover(null), [tower, floor]);
+
+  const level3 = selected ? "apartment" : floor !== null ? "floor" : tower !== null ? "tower" : "complex";
+  const hint = inside !== null ? (inside === "dollhouse" ? t.hintDollhouse : t.hintWalk)
+    : level3 === "complex" ? t.hintComplex : level3 === "tower" ? t.hintTower : level3 === "floor" ? t.hintFloor : null;
+  const insideLabel = inside === null || !selected ? null : inside === "dollhouse" ? t.inside
+    : inside === "balcony" ? t.balconyView : roomName(selected.rooms[inside], t);
+  const onInsideRoom = useCallback((i: number) => {
+    const apt = insideRef.current !== null && selected;
+    if (apt) setInside(apt.rooms[i].kind === "balcony" ? "balcony" : i);
+  }, [selected, setInside]);
+  // ---- the module menu
+  const leaveLocation = () => setLocating(false);
+  const activeModule: Module = grid === "inside" ? "inside" : grid ? "grid" : locating ? "location" : studying ? "sun" : inside !== null ? "inside" : "building";
+  const onModule = (m: Module) => {
+    setGrid(null);
+    if (m !== "location") leaveLocation();
+    if (m !== "sun" && studying) setStudyDate(null);
+    if (m === "building") {
+      focusTower(null);
+      setViewParam(null);
+      setReset((n) => n + 1);
+    } else if (m === "grid") {
+      setGrid("browse");
+    } else if (m === "sun") {
+      if (!studying) setStudyDate(today);
+    } else if (m === "inside") {
+      // Into the open apartment; without one, the grid to choose it from.
+      if (selected && selected.rooms.length) setInside(inside ?? "dollhouse");
+      else setGrid("inside");
+    } else {
+      setInside(null);
+      setLocating(true);
+    }
+  };
+  const openFromGrid = (apt: Apartment) => {
+    const toInside = grid === "inside";
+    setGrid(null);
+    leaveLocation();
+    select(apt);
+    if (toInside && apt.rooms.length) setInside("dollhouse");
+  };
+  const matchingIds = useMemo(() => (filtering ? new Set(matching.map((a) => a.id)) : null), [filtering, matching]);
+
+  return (
+    <div className={["catalog", studying && "sun-on", selected && inside === null && "details-open", inside !== null && "inside-on", locating && "locating"]
+      .filter(Boolean).join(" ")}>
+      <BuildingViewer
+        catalog={catalog} modelUrl={modelUrl} hover={sceneHover} selected={selected}
+        highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
+        sunStudy={sunStudy} onTower={focusTower} camera={camera} onReady={onReady}
+        inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
+      />
+      <Breadcrumb
+        tower={tower} floor={floor} selected={selected} onBack={back} legend={highlighted !== null && inside === null}
+        inside={insideLabel} onApartment={() => setInside(null)}
+        onComplex={() => focusTower(null)} onTower={focusTower}
+        onFloor={(n, id) => { setSelectedId(null); showFloor(n, id); }}
+      />
+      <FilterPanel
+        catalog={catalog} apartments={catalog.apartments} matching={matching} filters={filters} open={open} onChange={changeFilters}
+        showStatus={showStatus} onShowStatus={setShowStatus} saved={saved} onCompare={() => setComparing(true)}
+        onHoverApartment={setListHover} onSelect={select} selectedId={selected?.id ?? null}
+        fold={inside !== null || studying || (!!selected && innerWidth <= 1180)}
+      />
+      <FloorPicker
+        catalog={catalog} tower={tower} onTower={focusTower} floor={floor} onChange={pickFloor}
+        openFloor={selected && selected.tower === tower ? selected.floor : null}
+        counted={counted} countText={filtering ? t.matching : t.available} onPreview={previewStrip}
+      />
+      <CameraBar preset={preset} onPreset={(p) => setViewParam(p)} floorView={floor !== null}
+        night={time === "night"} onNight={(on) => { setStudyDate(null); setTimeParam(on ? "night" : null); }}
+        onReset={() => { setViewParam(null); setReset((n) => n + 1); }} onNorth={() => setNorth((n) => n + 1)} needle={needle}>
+        {inside !== null && selected ? (
+          <InsideControls apt={selected} mode={inside} onMode={setInside} finish={finish}
+            onFinish={(f) => setFinishParam(f === "dark" ? "dark" : null)} onLeave={() => setInside(null)} />
+        ) : null}
+      </CameraBar>
+      {inside !== null && selected && (
+        <MiniPlan catalog={catalog} apt={selected} mode={inside} finish={finish} onRoom={onInsideRoom} marker={marker} />
+      )}
+      {selected && inside === null && (
+        <DetailsPanel
+          catalog={catalog} apt={selected} inFloorView={floor === selected.floor && tower === selected.tower}
+          onClose={() => setSelectedId(null)} onShowFloor={showFloor} onEnquire={enquire} sun={sun} onSelect={select}
+          onInside={setInside} onBrochure={openBrochure}
+        />
+      )}
+      {studying && (
+        <SunStudyPanel
+          catalog={catalog} day={day} date={sunDate} onDate={setStudyDate} onNight={setStudyNight}
+          highlight={highlight} onHighlight={setHighlight} onClose={() => setStudyDate(null)}
+          startAt={studyStart.current} onMinutes={onStudyMinutes}
+        />
+      )}
+      {applying && (
+        <ApplyFlow apt={applying} user={user} onMockUser={setDemoUser} closeWhenSent={!!onEnquire}
+          onLoginRequired={hostLogin ? (apt) => onLoginRequired?.(apt) : undefined}
+          onSubmit={(route, who) => submitApplication(applying, route, who)} onClose={() => setApplying(null)} />
+      )}
+      {comparing && (
+        <ComparePanel catalog={catalog} apartments={saved} sun={sun} onClose={() => setComparing(false)}
+          onSelect={(a) => { setComparing(false); select(a); }} />
+      )}
+      {hover && pointer && !listHover && (
+        <Tooltip catalog={catalog} day={day} hover={hover} x={pointer.x} y={pointer.y} available={availableIn(hover)} pinned={pinned}
+          onOpen={() => { closeTip(); openTarget(hover, "click"); }}
+          onOpenFloor={() => { closeTip(); if (hover.floor !== null) showFloor(hover.floor, hover.tower); }} />
+      )}
+      <ModuleBar active={activeModule} onModule={onModule} />
+      {locating && <LocationMap catalog={catalog} onClose={leaveLocation} />}
+      {grid && (
+        <AvailabilityGrid catalog={catalog} matching={matchingIds} selectedId={selected?.id ?? null} forInside={grid === "inside"}
+          tower={selected?.tower ?? tower}
+          onOpen={openFromGrid} onClose={() => setGrid(null)} />
+      )}
+      {hint && !studying && !TOUCH && !locating && <p className="hint">{hint}</p>}
+      {touchHint && (
+        <div className="panel touch-hint" role="note">
+          <p>{t.touchHint}</p>
+          <button onClick={dismissTouchHint}>{t.gotIt}</button>
+        </div>
+      )}
+    </div>
+  );
+}

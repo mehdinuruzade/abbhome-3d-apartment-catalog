@@ -1,0 +1,255 @@
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
+import type { Filters } from "../catalog/filters";
+import type { Apartment, Status } from "../catalog/types";
+import { formatPriceIn, useT, type Strings } from "../i18n";
+import { PlanThumb } from "./Units";
+import { DualRange } from "./DualRange";
+
+interface Props {
+  catalog: Catalog;
+  apartments: Apartment[];
+  /** The ones the filters let through, in list order. */
+  matching: Apartment[];
+  filters: Filters;
+  open: Filters;                  // the "show everything" filters, for reset
+  onChange: (f: Filters) => void;
+  showStatus: boolean;
+  onShowStatus: (on: boolean) => void;
+  /** Saved apartments, oldest first. */
+  saved: Apartment[];
+  onCompare: () => void;
+  /** A list row under the pointer or focus (null: none), and a click on it. */
+  onHoverApartment: (apt: Apartment | null) => void;
+  onSelect: (apt: Apartment) => void;
+  selectedId: string | null;
+  /** Fold the panel away (an apartment opened on a narrow screen). */
+  fold: boolean;
+}
+
+/** Top left: the filters with the apartments they match as a list (hover a row
+ *  to see it in 3D, click to fly there), and a second tab for saved ones.
+ *  Tower, rooms, floor and area are always in view; price and status sit
+ *  under "More filters". On a phone the open panel is a sheet that ends in a
+ *  button to see the results on the building. */
+export function FilterPanel(props: Props) {
+  const { apartments, matching, filters, open, onChange, showStatus, onShowStatus, saved } = props;
+  const t = useT();
+  const [expanded, setExpanded] = useState(() => matchMedia("(min-width: 720px)").matches);
+  const [tab, setTab] = useState<"find" | "saved">("find");
+  const [more, setMore] = useState(() => filters.priceMin !== null || filters.priceMax !== null || filters.status !== null);
+  useEffect(() => {
+    if (props.fold) setExpanded(false);
+  }, [props.fold]);
+  const roomCounts = [...new Set(apartments.map((a) => a.room_count))].sort((a, b) => a - b);
+  const towers = [...new Set(apartments.map((a) => a.tower))].sort();
+  const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
+  const price = (value: string) => (value === "" || isNaN(+value) ? null : +value);
+  const active = (Object.keys(filters) as (keyof Filters)[]).filter((k) => filters[k] !== open[k])
+    .map((k) => (k.startsWith("floor") ? "floor" : k.startsWith("area") ? "area" : k.startsWith("price") ? "price" : k));
+  const activeCount = new Set(active).size;
+
+  return (
+    <section className={["panel filters", expanded && "expanded"].filter(Boolean).join(" ")} aria-label={t.find}>
+      <button className="panel-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
+        <span className="panel-title">{t.find}</span>
+        <span className={activeCount ? "count-pill on" : "count-pill"}>{t.of(matching.length, apartments.length)}</span>
+        <svg className="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+      {expanded && (
+        <>
+          <div className="tabs" role="tablist">
+            <button role="tab" aria-selected={tab === "find"} onClick={() => setTab("find")}>
+              {t.findTab}{activeCount > 0 && <span className="tab-badge">{activeCount}</span>}
+            </button>
+            <button role="tab" aria-selected={tab === "saved"} onClick={() => setTab("saved")}>
+              <span className="heart-mark" aria-hidden="true">♥</span> {t.savedTab(saved.length)}
+            </button>
+          </div>
+          {tab === "find" ? (
+            <div className="filter-body">
+              <fieldset>
+                <legend>{t.towerLegend}</legend>
+                <div className="chips">
+                  {[null, ...towers].map((tw) => (
+                    <button key={tw ?? "any"} aria-pressed={filters.tower === tw} onClick={() => set({ tower: tw })}>
+                      {tw ?? t.any}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend>{t.roomsLegend}</legend>
+                <div className="chips">
+                  {[null, ...roomCounts].map((n) => (
+                    <button key={n ?? "any"} aria-pressed={filters.rooms === n} onClick={() => set({ rooms: n })}>
+                      {n === null ? t.any : n}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend className="range-legend"><span>{t.floorLegend}</span>
+                  <output>{filters.floorMin === filters.floorMax ? filters.floorMin : `${filters.floorMin} – ${filters.floorMax}`}</output></legend>
+                <DualRange min={open.floorMin} max={open.floorMax} low={filters.floorMin} high={filters.floorMax}
+                  lowLabel={t.lowestFloor} highLabel={t.highestFloor} onChange={(lo, hi) => set({ floorMin: lo, floorMax: hi })} />
+              </fieldset>
+              <fieldset>
+                <legend className="range-legend"><span>{t.areaLegend}</span>
+                  <output>{filters.areaMin} – {filters.areaMax} m²</output></legend>
+                <DualRange min={open.areaMin} max={open.areaMax} low={filters.areaMin} high={filters.areaMax}
+                  lowLabel={t.smallestArea} highLabel={t.largestArea} onChange={(lo, hi) => set({ areaMin: lo, areaMax: hi })} />
+              </fieldset>
+              <button className="more-filters" aria-expanded={more} onClick={() => setMore(!more)}>
+                <span>{more ? t.fewerFilters : t.moreFilters}</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+              {more && (
+                <>
+                  <fieldset>
+                    <legend>{t.priceLegend}</legend>
+                    <div className="range price-range">
+                      <input type="number" inputMode="numeric" aria-label={t.lowestPrice} placeholder={t.noLimit} min={0} step={5000}
+                        value={filters.priceMin ?? ""} onChange={(e) => set({ priceMin: price(e.target.value) })} />
+                      <span>{t.to}</span>
+                      <input type="number" inputMode="numeric" aria-label={t.highestPrice} placeholder={t.noLimit} min={0} step={5000}
+                        value={filters.priceMax ?? ""} onChange={(e) => set({ priceMax: price(e.target.value) })} />
+                    </div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>{t.statusLegend}</legend>
+                    <div className="chips">
+                      <button aria-pressed={filters.status === null} onClick={() => set({ status: null })}>{t.any}</button>
+                      {(Object.keys(STATUS) as Status[]).map((st) => (
+                        <button key={st} aria-pressed={filters.status === st} onClick={() => set({ status: st })}
+                          style={{ "--status": STATUS[st].color } as CSSProperties}>
+                          <i className="dot" />{t.status[st]}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                </>
+              )}
+              <label className="switch">
+                <input type="checkbox" role="switch" checked={showStatus} onChange={(e) => onShowStatus(e.target.checked)} />
+                <span className="track" aria-hidden="true" />
+                <span>{t.showStatus}</span>
+              </label>
+              {activeCount > 0 && (
+                <button className="clear-filters" onClick={() => onChange(open)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                  {t.clearFilters}
+                </button>
+              )}
+              <ResultList {...props} list={matching} empty={t.noResults} label={t.results} sortable />
+              <button className="primary show-results" onClick={() => setExpanded(false)}>
+                {t.showOnBuilding(matching.length)}
+              </button>
+            </div>
+          ) : (
+            <div className="filter-body">
+              <ResultList {...props} list={saved} empty={t.savedNone} label={t.compareTitle} />
+              {saved.length > 0 && <button className="primary" onClick={props.onCompare}>{t.compare}</button>}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** "185k ₼" in the narrow list (the full price is in the panel); "–" on request. */
+const shortPrice = (price: number | null, t: Strings) =>
+  price === null ? "–" : `${new Intl.NumberFormat(t.locale, { maximumFractionDigits: 0 }).format(price / 1000)}k ₼`;
+
+const VIEW_KEY = "catalog-results-view";
+const PAGE = 24;
+
+/** The apartments as cards with their plans (the default), or as a compact
+ *  list; the choice is remembered in this browser. Cards come 24 at a time. */
+type Sort = "floor" | "price" | "area";
+const SORT_KEY = "catalog-results-sort";
+
+function ResultList({ list: unsorted, empty, label, onHoverApartment, onSelect, selectedId, catalog, sortable }:
+  Props & { list: Apartment[]; empty: string; label: string; sortable?: boolean }) {
+  const t = useT();
+  const [sort, setSort] = useState<Sort>(() => {
+    try { return (localStorage.getItem(SORT_KEY) as Sort) || "floor"; } catch { return "floor"; }
+  });
+  const list = useMemo(() => {
+    if (!sortable || sort === "floor") return unsorted;
+    const copy = [...unsorted];
+    if (sort === "area") copy.sort((a, b) => b.area_m2 - a.area_m2);
+    else copy.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity) || a.area_m2 - b.area_m2);
+    return copy;
+  }, [unsorted, sort, sortable]);
+  const chooseSort = (v: Sort) => {
+    setSort(v);
+    try { localStorage.setItem(SORT_KEY, v); } catch { /* storage blocked */ }
+  };
+  const [view, setView] = useState<"cards" | "list">(() => {
+    try { return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards"; } catch { return "cards"; }
+  });
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [list.length]);
+  const choose = (v: "cards" | "list") => {
+    setView(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* storage blocked */ }
+  };
+  if (list.length === 0) return <p className="muted results-empty">{empty}</p>;
+  const cards = view === "cards";
+  const shown = cards ? list.slice(0, limit) : list;
+  const item = (a: Apartment) => ({
+    "aria-current": a.id === selectedId || undefined,
+    onMouseEnter: () => onHoverApartment(a), onFocus: () => onHoverApartment(a), onBlur: () => onHoverApartment(null),
+    onClick: () => onSelect(a),
+  });
+  return (
+    <div className="results-block">
+      <div className="results-head">
+        <span className="muted">{t.shownOf(shown.length, list.length)}</span>
+        {sortable && (
+          <select className="sort" value={sort} aria-label={t.sortBy} onChange={(e) => chooseSort(e.target.value as Sort)}>
+            <option value="floor">{t.sortFloor}</option>
+            <option value="price">{t.sortPrice}</option>
+            <option value="area">{t.sortArea}</option>
+          </select>
+        )}
+        <div className="segmented small" role="group" aria-label={label}>
+          <button aria-pressed={cards} onClick={() => choose("cards")}>{t.viewCards}</button>
+          <button aria-pressed={!cards} onClick={() => choose("list")}>{t.viewList}</button>
+        </div>
+      </div>
+      <ul className={cards ? "results cards" : "results"} aria-label={label} onMouseLeave={() => onHoverApartment(null)}>
+        {shown.map((a) => (
+          <li key={a.id}>
+            {cards ? (
+              <button className="result-card" {...item(a)}>
+                <PlanThumb catalog={catalog} apt={a} />
+                <span className="result-facts">
+                  <span className="result-top"><strong>{a.number}</strong>
+                    <i style={{ background: STATUS[a.status].color }} title={t.status[a.status]} /></span>
+                  <span>{t.roomsShort(a.room_count)} · {formatArea(a.area_m2)}</span>
+                  <span className="muted">{t.floor(a.floor)} · {t.status[a.status]}</span>
+                  <strong className="result-price">{formatPriceIn(a.price, t)}</strong>
+                </span>
+              </button>
+            ) : (
+              <button title={`${t.floor(a.floor)} · ${t.status[a.status]}`} {...item(a)}>
+                <i style={{ background: STATUS[a.status].color }} title={t.status[a.status]} />
+                <strong>{a.number}</strong>
+                <span>{t.roomsShort(a.room_count)}</span>
+                <span>{formatArea(a.area_m2)}</span>
+                <span className="muted">{shortPrice(a.price, t)}</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {cards && limit < list.length && (
+        <button className="link more" onClick={() => setLimit((n) => n + PAGE)}>{t.showMore(Math.min(PAGE, list.length - limit))}</button>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model preview</title>
+<style>
+  :root {
+    --bg: #a9c3dc;
+    --panel: rgba(255, 255, 255, 0.86);
+    --text: #1f2328;
+    --muted: #57606a;
+    --accent: #2f6feb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --panel: rgba(22, 27, 34, 0.86); --text: #e6edf3; --muted: #9da7b3; --accent: #58a6ff; }
+  }
+  :root[data-theme="dark"] { --panel: rgba(22, 27, 34, 0.86); --text: #e6edf3; --muted: #9da7b3; --accent: #58a6ff; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+               font: 14px/1.4 system-ui, -apple-system, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  .panel { position: fixed; left: 16px; bottom: 16px; max-width: calc(100vw - 32px); box-sizing: border-box;
+           background: var(--panel); backdrop-filter: blur(8px); border-radius: 10px; padding: 12px 14px;
+           display: grid; gap: 8px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15); }
+  .panel h1 { font-size: 14px; margin: 0; }
+  .row { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+  .row input[type="range"] { width: 180px; accent-color: var(--accent); }
+  .status { position: fixed; inset: 0; display: grid; place-items: center; color: var(--text); pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="status" id="status">Loading model…</div>
+<div class="panel">
+  <h1>Model preview</h1>
+  <label class="row">Sun <input id="sun" type="range" min="90" max="270" value="200"> <span id="sunLabel"></span></label>
+  <label class="row"><input id="ao" type="checkbox" checked> Baked ambient occlusion</label>
+</div>
+<script type="importmap">
+{ "imports": {
+    "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+// Building coordinates (x east, y north, z up) -> three.js (x, z, -y).
+const toThree = (x, y, z) => new THREE.Vector3(x, z, -y);
+const CENTER = toThree(17.3, 13.5, 20.6);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa9c3dc);
+scene.fog = new THREE.Fog(0xa9c3dc, 160, 420);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.5, 1500);
+camera.position.copy(toThree(84, -76, 34));
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.copy(CENTER);
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.minDistance = 12;
+controls.maxDistance = 260;
+controls.enableDamping = true;
+
+scene.add(new THREE.HemisphereLight(0xcfe0f5, 0x6b6f5c, 0.9));
+const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 10, far: 320 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+sun.target.position.copy(toThree(17.3, 13.5, 0));
+scene.add(sun, sun.target);
+
+function placeSun(azimuthDeg, elevationDeg = 42) {
+  const a = THREE.MathUtils.degToRad(azimuthDeg), e = THREE.MathUtils.degToRad(elevationDeg);
+  const dir = toThree(Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e));
+  sun.position.copy(sun.target.position).addScaledVector(dir, 150);
+  const compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(azimuthDeg / 45) % 8];
+  document.getElementById("sunLabel").textContent = `from ${compass}`;
+}
+placeSun(200);
+
+const aoMaterials = [];
+const draco = new DRACOLoader().setDecoderPath("https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/gltf/");
+new GLTFLoader().setDRACOLoader(draco).load("building.glb", (gltf) => {
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = !o.material.transparent;
+    o.receiveShadow = true;
+    if (o.material.aoMap) aoMaterials.push(o.material);
+  });
+  scene.add(gltf.scene);
+  document.getElementById("status").remove();
+}, undefined, (err) => { document.getElementById("status").textContent = "Could not load building.glb"; console.error(err); });
+
+document.getElementById("sun").addEventListener("input", (e) => placeSun(+e.target.value));
+document.getElementById("ao").addEventListener("change", (e) => {
+  for (const m of aoMaterials) m.aoMapIntensity = e.target.checked ? 1 : 0;
+});
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>
