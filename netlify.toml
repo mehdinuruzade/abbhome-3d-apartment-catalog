@@ -1,0 +1,25 @@
+# The catalog on Netlify: the React catalog as static files, and its data API
+# (statuses, prices, applications, analytics, the back office) as a Netlify
+# Function at /api/*, keeping its data in Netlify Blobs.
+# Set ADMIN_PASSWORD in Site configuration > Environment variables.
+
+[build]
+  # Installs the function's package (root package.json), then builds the catalog.
+  command = "npm install && cd viewer && npm ci && npm run build"
+  publish = "viewer/dist"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+# /admin, /host-example and any other page of the catalog: the same app.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# The 3D model and data files change only with a new export: let browsers keep them a day.
+[[headers]]
+  for = "/*.glb"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"

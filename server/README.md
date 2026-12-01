@@ -5,10 +5,53 @@ abbhome.az will serve later, see `viewer/README.md` "Embedding"), the demo
 Apply flow's applications (stored and listed read only; on abbhome.az the site
 takes them, and a CRM will be built separately), anonymous analytics, and the
 small back office at `/admin` to change statuses and prices during the demo.
-One file, `index.mjs`, Node's built-in modules only (Node 18 or newer);
-nothing to install.
 
-## Running the demo (local only, for now)
+The API itself is `api.mjs` (Node's built-in modules only). It runs in two places,
+each with its own storage:
+
+- **This computer:** `index.mjs`, data in JSON files under `data/`. Nothing to install.
+- **Netlify:** `netlify/functions/api.mjs`, data in Netlify Blobs (see "On Netlify").
+
+## On Netlify
+
+The repository deploys to Netlify as it is: `netlify.toml` builds the catalog
+(`viewer/dist`) and serves the API as a Netlify Function at `/api/*` on the same
+site, keeping its data in Netlify Blobs (the store named `catalog`).
+
+1. In Netlify: **Add new site → Import an existing project → GitHub**, and pick
+   this repository. The build settings come from `netlify.toml`; leave them as
+   they are.
+2. Before the first deploy (or after it, then redeploy), open **Site configuration
+   → Environment variables** and add `ADMIN_PASSWORD`: the back-office password.
+   Use a new one, not the local one. Optionally add `SESSION_SECRET` (any long
+   random text) to sign back-office logins; by default they are signed with a key
+   derived from the password, so changing the password logs everyone out.
+3. Deploy. The catalog is at the site's address, the back office at `/admin`.
+
+What is kept where:
+
+| Key in the `catalog` store | What |
+|---|---|
+| `sales` | statuses, prices and notes per apartment (filled from `web/apartments.json` on the first request) |
+| `leads/<time>-<random>` | one application each |
+| `events/<time>-<random>` | one anonymous analytics event each |
+
+The data survives new deploys. It can be seen (and deleted) in the Netlify UI
+under **Blobs**. Each application and event is its own key, so visitors writing
+at the same moment never overwrite each other; the analytics page reads every
+event, which is fine for a demo's thousands but would need daily totals for a
+real site's traffic.
+
+Notes for the demo site:
+- It is public to anyone with the link, including the 3D model and the
+  apartment data. Netlify can add a site password (a paid feature) if needed.
+- The rate limits are per function instance, so they only slow a script down.
+- The map tiles come from OpenStreetMap's servers, fine for a demo (see
+  `viewer/README.md` for production).
+- The local demo's data (`server/data/`) is not copied up: the online back office
+  starts from the statuses and prices in `web/apartments.json`.
+
+## Running the demo locally
 
 From the project root, one step:
 

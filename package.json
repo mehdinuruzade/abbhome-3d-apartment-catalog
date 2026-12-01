@@ -1,0 +1,12 @@
+{
+  "name": "abbhome-3d-apartment-catalog",
+  "private": true,
+  "type": "module",
+  "description": "3D apartment catalog (proof of concept for abbhome.az). The catalog is in viewer/, the data API in server/ (local) and netlify/functions/ (Netlify).",
+  "scripts": {
+    "demo": "node run-demo.mjs"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12"
+  }
+}
