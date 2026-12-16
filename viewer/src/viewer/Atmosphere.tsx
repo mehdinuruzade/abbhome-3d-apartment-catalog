@@ -1,20 +1,25 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
-import { Environment, Sky, Stars } from "@react-three/drei";
-import { BackSide, Color, DirectionalLight, type Fog, HemisphereLight, MathUtils, Mesh, Object3D, ShaderMaterial, Vector3 } from "three";
+import { Suspense, useEffect, useMemo, useRef } from "react";
+import { useFrame, useLoader, useThree } from "@react-three/fiber";
+import { Environment, Stars } from "@react-three/drei";
+import {
+  BackSide, Color, DirectionalLight, type Fog, HemisphereLight, LinearFilter, MathUtils, Mesh, Object3D, RepeatWrapping,
+  ShaderMaterial, SRGBColorSpace, type Texture, TextureLoader, Vector3,
+} from "three";
 import type { Site } from "../catalog/types";
 import { SUN_STUDY } from "../sun/study";
+import { SKY_URL } from "./assets";
 import { toWorld } from "./coords";
 
 // Sky, sun or moon, clouds, the reflections they give, fog and exposure, for
-// day and for night. Skies are generated, not downloaded.
+// day and for night. By day the sky is a photographed one (Poly Haven's
+// kloofendal_48d_partly_cloudy_puresky HDRI, CC0, made into web/env/sky.jpg by
+// blender/export_sky.py), turned so its sun stands where the scene's sun is; the
+// glass and paint reflect the same sky. The night sky is generated.
 
 export type TimeOfDay = "day" | "night";
 
 const CENTRE = toWorld(17.3, 13.5, 0);
 const MOON = { bearing: 135, elevation: 12 };    // true bearing: rising in the south-east, lighting the front, low enough to be in view
-/** The physical sky that lights the scene by day (the dome on show is painted). */
-const DAY_LIGHT = { turbidity: 2.6, rayleigh: 1.25, mieCoefficient: 0.0035, mieDirectionalG: 0.82 };
 
 /** World direction towards a body at a true compass bearing and elevation. */
 function towards(site: Site, bearing: number, elevation: number, out = new Vector3()) {
@@ -26,7 +31,8 @@ function towards(site: Site, bearing: number, elevation: number, out = new Vecto
 // Sunlight by the sun's height: dim and warm near the horizon, full and pale
 // from 30° up.
 const LOW_SUN = new Color("#ffad66"), HIGH_SUN = new Color("#fff0da");
-const DAY_FOG = new Color("#c4d2de"), DUSK_FOG = new Color("#e2b79c");
+// Only a faint tint of air over the far city: nothing near is hazed.
+const DAY_FOG = new Color("#cad7e2"), DUSK_FOG = new Color("#e2b79c");
 
 /** `study`: the sun stands where the sun study puts it (SUN_STUDY) instead of
  *  at the site's usual afternoon position. */
@@ -46,10 +52,8 @@ export function Atmosphere({ site, time, lowPower, study = false }:
   useEffect(() => {
     gl.toneMappingExposure = night ? 1.35 : 1.0;
   }, [gl, night]);
-  const map = lowPower ? 2048 : 4096;
   const sunRef = useRef<DirectionalLight>(null!);
   const skyRef = useRef<HemisphereLight>(null!);
-  useShadowFocus(sunRef, target, light);
   const scene = useThree((s) => s.scene);
   useFrame(() => {
     if (night) return;
@@ -77,60 +81,30 @@ export function Atmosphere({ site, time, lowPower, study = false }:
 
   return (
     <>
-      <fog key={`fog-${time}`} attach="fog" args={night ? ["#0b111c", 140, 520] : ["#c4d2de", 220, 620]} />
+      <fog key={`fog-${time}`} attach="fog" args={night ? ["#0b111c", 260, 1500] : ["#cad7e2", 900, 6000]} />
       <hemisphereLight ref={skyRef} args={night ? ["#33435f", "#14120f", 0.25] : ["#d4e2f0", "#7a7462", 0.2]} />
       <primitive object={target} />
-      <directionalLight
-        ref={sunRef} position={light.clone().multiplyScalar(240).add(CENTRE)} target={target} castShadow
-        intensity={night ? 0.5 : 3.4} color={night ? "#a6b9e6" : "#fff0da"}
-        shadow-mapSize={[map, map]} shadow-bias={-0.0003} shadow-normalBias={0.05}
-      >
-        {/* Its own camera: shadow-camera-* props would not refresh the projection. */}
-        <orthographicCamera attach="shadow-camera" args={[-130, 130, 130, -130, 20, 520]} />
-      </directionalLight>
+      {/* No shadow map: the day's shadows are baked (baked.ts), the moon casts none. */}
+      <directionalLight ref={sunRef} position={light.clone().multiplyScalar(240).add(CENTRE)} target={target}
+        intensity={night ? 0.5 : 3.4} color={night ? "#a6b9e6" : "#fff0da"} />
 
-      <SkyDome night={night} body={light} />
-      {night && <Stars radius={1600} depth={700} count={lowPower ? 2500 : 6000} factor={70} saturation={0} fade speed={0} />}
-      <Clouds light={light} night={night} />
-
-      {/* The sky rendered once into the environment that glass and paint reflect. */}
-      <Environment key={`env-${time}`} frames={1} resolution={256} environmentIntensity={night ? 0.55 : 0.32}>
-        {night ? <SkyDome night body={moon} /> : <Sky distance={4500} sunPosition={sun.toArray()} {...DAY_LIGHT} />}
-      </Environment>
+      {night ? (
+        <>
+          <SkyDome night body={moon} />
+          <Stars radius={1600} depth={700} count={lowPower ? 2500 : 6000} factor={70} saturation={0} fade speed={0} />
+          <Clouds light={light} night />
+          {/* The sky rendered once into the environment that glass and paint reflect. */}
+          <Environment key="env-night" frames={1} resolution={256} near={1} far={12000} environmentIntensity={0.55}>
+            <SkyDome night body={moon} />
+          </Environment>
+        </>
+      ) : (
+        <Suspense fallback={<SkyDome night={false} body={sun} />}>
+          <DaySky sun={sun} />
+        </Suspense>
+      )}
     </>
   );
-}
-
-// Half-widths the shadow map may cover, metres: the closer the view, the
-// smaller the area and the sharper the shadows.
-const SHADOW_SPANS = [28, 40, 60, 90, 130];
-
-/** Keeps the shadow map on what the camera looks at: centred on the orbit
- *  target (snapped to a 4 m grid so edges don't crawl as it moves) and sized
- *  to the viewing distance. */
-function useShadowFocus(ref: RefObject<DirectionalLight>, target: Object3D, direction: Vector3) {
-  const at = useMemo(() => new Vector3(), []);
-  const last = useRef("");
-  useFrame(({ camera, controls }) => {
-    const light = ref.current;
-    if (!light) return;
-    const c = controls as { getTarget?: (out: Vector3) => Vector3; distance?: number } | null;
-    if (c?.getTarget) c.getTarget(at);
-    else at.copy(CENTRE);
-    const distance = c?.distance ?? camera.position.distanceTo(at);
-    const span = SHADOW_SPANS.find((s) => s >= distance * 0.8) ?? SHADOW_SPANS[SHADOW_SPANS.length - 1];
-    at.set(Math.round(at.x / 4) * 4, Math.max(0, Math.round(at.y / 4) * 4), Math.round(at.z / 4) * 4);
-    const key = `${span} ${at.x} ${at.y} ${at.z} ${direction.x.toFixed(4)} ${direction.y.toFixed(4)} ${direction.z.toFixed(4)}`;
-    if (key === last.current) return;
-    last.current = key;
-    target.position.copy(at);
-    target.updateMatrixWorld();
-    light.position.copy(direction).multiplyScalar(240).add(at);
-    const cam = light.shadow.camera;
-    cam.left = cam.bottom = -span;
-    cam.right = cam.top = span;
-    cam.updateProjectionMatrix();
-  });
 }
 
 // -------------------------------------------------------------------- sky --
@@ -142,28 +116,38 @@ const DOME_VERTEX = /* glsl */ `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
-/** Blue overhead, hazy towards the horizon, brighter around the sun. */
+/** The photographed sky (or, while it loads, a painted blue one), turned so
+ *  its sun faces the scene's sun, with the haze of the horizon below it. */
 const DAY_SKY = /* glsl */ `
   uniform vec3 uBody;
+  uniform sampler2D uSky;
+  uniform float uHasSky;
   varying vec3 vDir;
+  const float PI = 3.141592653589793;
   void main() {
     vec3 d = normalize(vDir);
     float h = max(d.y, 0.0);
-    float s = max(dot(d, normalize(uBody)), 0.0);
-    vec3 horizon = vec3(0.6, 0.7, 0.82);
-    vec3 col = mix(horizon, vec3(0.05, 0.19, 0.6), pow(smoothstep(0.0, 0.9, h), 0.6));
-    col += vec3(0.4, 0.34, 0.22) * pow(s, 6.0) * 0.35;                        // brighter towards the sun
-    col += vec3(1.0, 0.9, 0.72) * pow(s, 300.0) * 0.8;                        // its glow
-    // A low sun (the sun study at sunrise and sunset): a warm band along the
-    // horizon, orange towards the sun and rose away from it, under a deeper blue.
     vec3 b = normalize(uBody);
+    float s = max(dot(d, b), 0.0);
+    vec3 horizon = vec3(0.70, 0.77, 0.85);
+    vec3 col = mix(horizon, vec3(0.16, 0.34, 0.66), pow(smoothstep(0.0, 0.9, h), 0.6));
+    if (uHasSky > 0.5) {
+      // Image column 0.5 holds the photo's sun: put it at the scene sun's azimuth.
+      float az = atan(d.x, -d.z) - atan(b.x, -b.z);
+      vec2 uv = vec2(fract(0.5 + az / (2.0 * PI)), clamp(asin(h) / (0.5 * PI), 0.002, 0.998));
+      col = texture2D(uSky, uv).rgb;
+      // A touch brighter and calmer, as in the house render style.
+      col = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))), 0.08) * 1.06;
+    }
+    col += vec3(1.0, 0.92, 0.78) * pow(s, 400.0) * 0.5;                        // the sun's glow
+    // A low sun: a warm band along the horizon, orange towards the sun.
     float low = 1.0 - smoothstep(0.0, 0.32, b.y);
     float toward = max(dot(normalize(d.xz + 1e-4), normalize(b.xz + 1e-4)), 0.0);
     vec3 dusk = mix(vec3(0.86, 0.6, 0.62), vec3(1.0, 0.58, 0.3), toward * toward);
-    col *= mix(1.0, 0.75, low * smoothstep(0.15, 0.8, h));
     col = mix(col, dusk, low * exp(-h * 3.2) * (0.55 + 0.45 * toward));
-    col = mix(col, vec3(1.0, 0.98, 0.92), smoothstep(0.99965, 0.99982, s));   // its disc
-    col = mix(col, horizon * 0.9, smoothstep(0.0, -0.08, d.y));               // haze below the horizon
+    // Below the horizon (seen only past the far city): the horizon's own colour.
+    vec3 under = uHasSky > 0.5 ? texture2D(uSky, vec2(fract(0.5 + (atan(d.x, -d.z) - atan(b.x, -b.z)) / (2.0 * PI)), 0.004)).rgb : horizon;
+    col = mix(col, under * 0.97, smoothstep(0.0, -0.03, d.y));
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -195,17 +179,38 @@ const NIGHT_SKY = /* glsl */ `
 /** The sky on a dome around the camera, with the sun by day or the moon by night.
  *  Its colours are display colours: tone mapping would wash the blue out by day
  *  and lift the dark by night. */
-function SkyDome({ night, body }: { night: boolean; body: Vector3 }) {
+function SkyDome({ night, body, sky = null }: { night: boolean; body: Vector3; sky?: Texture | null }) {
   const ref = useRef<Mesh>(null!);
   const material = useMemo(() => new ShaderMaterial({
     vertexShader: DOME_VERTEX, fragmentShader: night ? NIGHT_SKY : DAY_SKY,
-    uniforms: { uBody: { value: body } }, side: BackSide, depthWrite: false, fog: false, toneMapped: false,
-  }), [night, body]);
+    uniforms: { uBody: { value: body }, uSky: { value: sky }, uHasSky: { value: sky ? 1 : 0 } },
+    side: BackSide, depthWrite: false, fog: false, toneMapped: false,
+  }), [night, body, sky]);
   useFrame(({ camera }) => ref.current.position.copy(camera.position));
   return (
     <mesh ref={ref} material={material} renderOrder={-1} frustumCulled={false}>
-      <sphereGeometry args={[4800, 48, 24]} />
+      <sphereGeometry args={[4800, 64, 32]} />
     </mesh>
+  );
+}
+
+/** The photographed day sky, and the reflections of it on glass and paint. */
+function DaySky({ sun }: { sun: Vector3 }) {
+  const sky = useLoader(TextureLoader, SKY_URL());
+  useMemo(() => {
+    sky.colorSpace = SRGBColorSpace;
+    sky.wrapS = RepeatWrapping;
+    sky.generateMipmaps = false;           // magnified on screen; no seam where it wraps round
+    sky.minFilter = LinearFilter;
+    sky.needsUpdate = true;
+  }, [sky]);
+  return (
+    <>
+      <SkyDome night={false} body={sun} sky={sky} />
+      <Environment key="env-day" frames={1} resolution={256} near={1} far={12000} environmentIntensity={0.75}>
+        <SkyDome night={false} body={sun} sky={sky} />
+      </Environment>
+    </>
   );
 }
 

@@ -8,6 +8,10 @@ const env = import.meta.env;
 /** The host site, named on the brochure next to the apartment's link and its QR code. */
 export const HOST_SITE = "abbhome.az";
 
+/** Where the project's package is served from, with a trailing slash (the
+ *  folder made by tools/package_project.py). Default: this site's own root. */
+export const PACKAGE_URL: string = env.VITE_PACKAGE_URL ?? "/";
+
 /** Where live statuses and prices come from (GET <API_URL>apartments) and
  *  anonymous analytics go (POST <API_URL>events). If it doesn't answer, the
  *  catalog runs read-only from apartments.json. */
@@ -29,3 +33,16 @@ export const PARENT_ORIGIN: string | null = env.VITE_PARENT_ORIGIN ?? null;
 export const MAP_TILES: string = env.VITE_MAP_TILES ?? "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 export const MAP_ATTRIBUTION: string = env.VITE_MAP_ATTRIBUTION ?? "© OpenStreetMap contributors";
 export const MAP_ATTRIBUTION_URL: string = env.VITE_MAP_ATTRIBUTION_URL ?? "https://www.openstreetmap.org/copyright";
+
+/** ABB Home's live apartment data (catalog/abb.ts): the base URL of its
+ *  spin-viewer service, with a trailing slash, and which of its buildings each
+ *  tower of this model is. That service only answers pages on abbhome.az
+ *  directly; elsewhere (this demo) the catalog goes through a proxy on its own
+ *  address, /abb-spin/ (vite.config.ts in development, a Netlify Function when
+ *  deployed). On abbhome.az set VITE_ABB_SPIN_API to the service itself.
+ *  VITE_ABB_SPIN_API=off turns it off; VITE_ABB_BUILDINGS is JSON, e.g. {"A":13,"B":14}. */
+const abbApi: string = env.VITE_ABB_SPIN_API ?? "/abb-spin/";
+export const ABB: { api: string; buildings: Record<string, number> } | null = abbApi === "off" ? null : {
+  api: abbApi,
+  buildings: env.VITE_ABB_BUILDINGS ? JSON.parse(env.VITE_ABB_BUILDINGS) : { A: 13, B: 14 },
+};

@@ -8,5 +8,16 @@ import { fileURLToPath } from "node:url";
 export default defineConfig({
   plugins: [react()],
   publicDir: fileURLToPath(new URL("../web", import.meta.url)),
-  server: { port: 5173, proxy: { "/api": "http://localhost:8787" } },
+  server: {
+    port: 5173,
+    proxy: {
+      "/api": "http://localhost:8787",
+      // ABB Home's live apartment data: its service answers only pages on abbhome.az, so the demo asks through here.
+      "/abb-spin": {
+        target: "https://api-test.abbhome.az", changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/abb-spin/, "/api/v1/abb-home-spin-viewer-bff"),
+        headers: { Origin: "https://test.abbhome.az", Referer: "https://test.abbhome.az/" },
+      },
+    },
+  },
 });

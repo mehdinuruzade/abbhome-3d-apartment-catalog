@@ -1,4 +1,4 @@
-import { subtract } from "../viewer/geometry";
+import { subtract } from "../viewer/shapes";
 import type { Catalog } from "./catalog";
 import type { Apartment, Cell, Facade, RoomKind } from "./types";
 

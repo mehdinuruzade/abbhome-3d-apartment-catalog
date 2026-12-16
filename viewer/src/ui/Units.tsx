@@ -2,12 +2,24 @@ import { useMemo, type CSSProperties } from "react";
 import { cellsOf, ROOM_FILL, STATUS, type Catalog } from "../catalog/catalog";
 import type { Apartment } from "../catalog/types";
 import { formatPriceIn, useT } from "../i18n";
-import { outlineRects } from "../viewer/geometry";
+import { outlineRects } from "../viewer/shapes";
+import { levelUrl, useLevels } from "../levels/renders";
 
 /** An apartment's plan, small: its rooms in their floor colours with their
  *  outlines, north up as on the site. For cards, the hover card and lists
  *  (the full drawing with furniture is in the details panel). */
 export function PlanThumb({ catalog, apt, className = "plan-thumb" }: { catalog: Catalog; apt: Apartment; className?: string }) {
+  // The furnished render of this apartment's type (turned for a tower built
+  // turned round); the drawn outline below where there is no render.
+  const unit = useLevels()?.units[apt.type];
+  const drawn = <DrawnThumb catalog={catalog} apt={apt} className={className} />;
+  if (!unit) return drawn;
+  const turn = !!catalog.towerById.get(apt.tower)?.turn;
+  return <img className={`${className} photo`} src={levelUrl(unit.image)} alt="" decoding="async" loading="lazy"
+    style={turn ? { transform: "rotate(180deg)" } : undefined} />;
+}
+
+function DrawnThumb({ catalog, apt, className }: { catalog: Catalog; apt: Apartment; className: string }) {
   const shape = useMemo(() => {
     const rects = cellsOf(catalog, apt).map((c) => c.rect);
     const x0 = Math.min(...rects.map((r) => r[0])), x1 = Math.max(...rects.map((r) => r[2]));

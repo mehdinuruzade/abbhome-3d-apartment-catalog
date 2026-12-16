@@ -1204,7 +1204,9 @@ def add_cameras(coll):
         coll.objects.link(obj)
 
 
-SUN = {"bearing": 190, "elevation": 42}    # true compass bearing and height of the sun, early afternoon
+SUN = {"bearing": 120, "elevation": 42}    # true compass bearing and height of the sun: mid-morning, from the
+#   east-south-east, so the usual views (from the north-east, the south and the south-east) see a sunlit side
+#   and a side in shade. The viewer's daylight is baked for it (bake_light.py): change both together.
 
 
 def add_lighting(coll, scene, north_bearing):

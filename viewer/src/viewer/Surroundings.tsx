@@ -1,55 +1,49 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { asset } from "../assetBase";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3,
+  BackSide, BoxGeometry, BufferGeometry, ClampToEdgeWrapping, Color, CylinderGeometry, InstancedMesh, LinearFilter, Matrix4,
+  MeshBasicMaterial, MeshStandardMaterial, Quaternion, SRGBColorSpace, type Texture, TextureLoader, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { useThree } from "@react-three/fiber";
 import type { Dressing } from "../catalog/types";
 import { random } from "./Dressing";
 import { Neighbours } from "./Neighbours";
+import { DENSITY } from "./assets";
+import { bakeLight } from "./baked";
 import { People, type Person } from "./People";
 import { Streetscape } from "./Streetscape";
 import { NIGHT, worldVaryings } from "./surfaces";
 
-// The world past the site and the life on it: a hazy city out to the horizon on
-// ground that reaches it, people on the pavements and the plaza (People.tsx),
-// benches and bins by the street lamps, road markings and bushes
-// (Streetscape.tsx), and the neighbours' roofs, balconies and air conditioners
-// (Neighbours.tsx). Building coordinates (z up), inside the group
-// rotated by BUILDING_ROTATION.
+// The world past the site and the life on it: the far city (below), people on
+// the pavements and the plaza (People.tsx), benches and bins by the street
+// lamps, road markings and bushes (Streetscape.tsx), and the neighbours' roofs,
+// balconies and air conditioners (Neighbours.tsx). Building coordinates (z up),
+// inside the group rotated by BUILDING_ROTATION.
+//
+// The far city is rendered once in Blender (blender/render_backdrop.py, files in
+// web/backdrop/): past the mapped neighbours, the blocks the camera looks down
+// on stay real (plain boxes, one draw) on a ground painted from straight above
+// (yards, parks and their trees, streets, the blocks' shadows); past
+// `radius`, a 360° panorama of the city to the horizon on an open cylinder,
+// seen from close to where it was rendered (the camera is held over the complex).
 
-const CENTRE = { x: 17.3, y: 13.5 };
-const CITY = { inner: 240, outer: 950, cell: 46 };      // beyond the mapped neighbours
-const WALLS = ["#e6dfd2", "#d9cdb8", "#d5d4cf", "#e4d6bc", "#dccbbd", "#cdc8bf", "#e0dccb"];
+const BACKDROP = (name: string) => asset(`backdrop/${name}`);
 
-type Box = [number, number, number, number, number, number];
-
-/** City blocks on a jittered grid in a ring round the site: mostly five- and
- *  nine-storey slabs with the odd tower, kept off `clearings` ([x, y, radius],
- *  where a mapped landmark stands). */
-const NO_CLEARINGS: [number, number, number][] = [];
-
-function cityBlocks(clearings: [number, number, number][]): { box: Box; wall: string }[] {
-  const r = random(77);
-  const out: { box: Box; wall: string }[] = [];
-  const { inner, outer, cell } = CITY;
-  for (let gx = -outer; gx <= outer; gx += cell) {
-    for (let gy = -outer; gy <= outer; gy += cell) {
-      const x = CENTRE.x + gx + (r() - 0.5) * cell * 0.45;
-      const y = CENTRE.y + gy + (r() - 0.5) * cell * 0.45;
-      const d = Math.hypot(x - CENTRE.x, y - CENTRE.y);
-      const keep = r(), long = 18 + r() * 34, short = 11 + r() * 6, turn = r() < 0.5, tall = r() < 0.1;
-      const h = tall ? 40 + r() * 45 : (r() < 0.55 ? 15.5 : 27.5) + r() * 2;
-      if (d < inner || d > outer || keep > 0.6) continue;
-      const [w, dd] = tall ? [short + 6, short + 6] : turn ? [short, long] : [long, short];
-      if (clearings.some(([cx, cy, cr]) => Math.hypot(x - cx, y - cy) < cr + Math.hypot(w, dd) / 2)) continue;
-      out.push({ box: [x - w / 2, y - dd / 2, -0.1, x + w / 2, y + dd / 2, h], wall: WALLS[Math.floor(r() * WALLS.length)] });
-    }
-  }
-  return out;
+interface BackdropMeta {
+  centre: [number, number];
+  radius: number;
+  height: number;
+  lat: [number, number];
+  top: number;
+  ground: { centre: [number, number]; half: number };
+  radiance_scale: number;
 }
+interface CityFile { walls: string[]; blocks: [number, number, number, number, number, number][] }
 
 /** Walls with a grid of windows (lit at random at night) and darker roofs.
- *  Windows too fine to draw blend into an even tone instead of shimmering. */
+ *  Windows too fine to draw blend into an even tone instead of shimmering.
+ *  Far blocks go a little paler and bluer, never milky. */
 function cityMaterial() {
   const mat = new MeshStandardMaterial({ roughness: 0.9 });
   mat.onBeforeCompile = (shader) => {
@@ -60,16 +54,18 @@ function cityMaterial() {
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 n = normalize(vWorldNormal);
         float glassCover = 0.0, litShare = 0.0;
-        if (abs(n.y) > 0.5) diffuseColor.rgb *= 0.5;
+        if (abs(n.y) > 0.5) diffuseColor.rgb *= 0.62;
         else {
           vec2 st = surfaceUv(vWorldPos, n) / vec2(3.2, 3.0);
           vec2 g = fract(st);
           float win = step(0.22, g.x) * step(g.x, 0.78) * step(0.3, g.y) * step(g.y, 0.82) * step(1.0, st.y);
           float far = smoothstep(0.3, 0.9, max(fwidth(st.x), fwidth(st.y)));
-          glassCover = mix(win, 0.28, far);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.22, 0.26), glassCover);
+          glassCover = mix(win, 0.22, far);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.27, 0.31), glassCover);
           litShare = mix(step(0.62, h31(vec3(floor(st), floor(dot(vWorldPos.xz, vec2(0.021, 0.017)))))), 0.38, far);
-        }`)
+        }
+        float airK = smoothstep(260.0, 1500.0, length(vWorldPos.xz - vec2(17.3, -13.5))) * 0.1;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.72, 0.8), airK);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         totalEmissiveRadiance += uNight * vec3(1.0, 0.72, 0.42) * glassCover * litShare * 1.3;`);
   };
@@ -77,31 +73,128 @@ function cityMaterial() {
   return mat;
 }
 
-function DistantCity({ clearings }: { clearings: [number, number, number][] }) {
-  const blocks = useMemo(() => cityBlocks(clearings), [clearings]);
-  const material = useMemo(cityMaterial, []);
+/** The ground under the far city: near the complex, yards and lawns drawn
+ *  here and lit by the baked ground map; farther out, the painted ground
+ *  (Blender's render, its own light baked in) shown as it is. */
+function cityGround(meta: BackdropMeta, far: Texture) {
+  const mat = new MeshStandardMaterial({ color: "#ffffff", roughness: 1 });
+  const [gx, gy] = meta.ground.centre, half = meta.ground.half;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFar = { value: far };
+    shader.uniforms.uNight = NIGHT;
+    worldVaryings(shader);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform sampler2D uFar;\nuniform float uNight;\nfloat farK;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec2 p = vWorldPos.xz;
+        float green = smoothstep(0.48, 0.62, vnoise(p * 0.012) * 0.7 + vnoise(p * 0.05) * 0.3);
+        vec3 yard = mix(vec3(0.6, 0.55, 0.45), vec3(0.34, 0.43, 0.22), green) * (0.92 + 0.16 * vnoise(p * 0.3));
+        diffuseColor.rgb = yard;
+        // Past the baked ground map round the complex, the painted ground.
+        farK = smoothstep(200.0, 245.0, length(vec2(p.x, -p.y) - vec2(48.0, 35.0)));
+        diffuseColor.rgb *= 1.0 - farK;`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        vec2 farUv = (vec2(vWorldPos.x, -vWorldPos.z) - vec2(${(gx - half).toFixed(2)}, ${(gy - half).toFixed(2)})) / ${(2 * half).toFixed(1)};
+        totalEmissiveRadiance += farK * texture2D(uFar, farUv).rgb * ${(1 / meta.radiance_scale).toFixed(3)} * mix(1.0, 0.035, uNight);`);
+  };
+  mat.customProgramCacheKey = () => "city-ground-painted";
+  bakeLight(mat, "ground");
+  return mat;
+}
+
+/** The panorama on the inside of an open cylinder: each point shows what the
+ *  render camera saw in its direction. At night the day picture darkens to a
+ *  night blue and its lit windows come on. */
+function skylineMaterial(meta: BackdropMeta, day: Texture, night: Texture) {
+  // Its air is in the render: no fog on top.
+  const mat = new MeshBasicMaterial({ transparent: true, depthWrite: false, side: BackSide, fog: false });
+  const [cx, cy] = meta.centre;
+  const lat0 = (meta.lat[0] * Math.PI) / 180, lat1 = (meta.lat[1] * Math.PI) / 180;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDay = { value: day };
+    shader.uniforms.uLights = { value: night };
+    shader.uniforms.uNight = NIGHT;
+    // World position only (a basic material has no normal to pass on).
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPos;")
+      .replace("#include <project_vertex>", "#include <project_vertex>\nvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWorldPos;\nuniform sampler2D uDay;\nuniform sampler2D uLights;\nuniform float uNight;")
+      .replace("#include <map_fragment>", `
+        vec3 d = vec3(vWorldPos.x - ${cx.toFixed(2)}, -vWorldPos.z - ${cy.toFixed(2)}, vWorldPos.y - ${meta.height.toFixed(1)});
+        float u = fract(0.5 - atan(d.y, d.x) / 6.2831853);
+        float v = clamp((atan(d.z, length(d.xy)) - ${lat0.toFixed(5)}) / ${(lat1 - lat0).toFixed(5)}, 0.004, 0.996);
+        // Packed in two rows: azimuths 0..180 degrees on top.
+        vec2 puv = u < 0.5 ? vec2(u * 2.0, 0.5 + v * 0.5) : vec2(u * 2.0 - 1.0, v * 0.5);
+        vec4 sky = texture2D(uDay, puv);
+        vec3 lit = sky.rgb * ${(1 / meta.radiance_scale).toFixed(3)};
+        vec3 lights = texture2D(uLights, puv).rgb * ${(1 / meta.radiance_scale).toFixed(3)};
+        // At night a few of the far windows, dimmer than near ones: they are kilometres off.
+        diffuseColor = vec4(mix(lit, lit * vec3(0.035, 0.045, 0.07) + lights * vec3(0.32, 0.27, 0.22), uNight), sky.a);`);
+  };
+  mat.customProgramCacheKey = () => "skyline-panorama";
+  return mat;
+}
+
+function texture(name: string, done: () => void) {
+  const t = new TextureLoader().load(BACKDROP(name), done);
+  t.colorSpace = SRGBColorSpace;
+  t.wrapS = t.wrapT = ClampToEdgeWrapping;
+  t.anisotropy = 4;
+  return t;
+}
+
+function DistantCity() {
+  const invalidate = useThree((s) => s.invalidate);
+  const [data, setData] = useState<{ meta: BackdropMeta; city: CityFile } | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.all([fetch(BACKDROP("backdrop.json")).then((r) => r.json()), fetch(BACKDROP("city.json")).then((r) => r.json())])
+      .then(([meta, city]) => { if (live) setData({ meta, city }); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const parts = useMemo(() => {
+    if (!data) return null;
+    const ground = texture("ground.webp", invalidate);
+    const day = texture("skyline.webp", invalidate);
+    const night = texture("skyline_night.webp", invalidate);
+    // The panorama is seen about one texel per pixel: no mipmaps, no seam between its rows.
+    for (const t of [day, night]) {
+      t.generateMipmaps = false;
+      t.minFilter = LinearFilter;
+    }
+    const { meta } = data;
+    const cylinder = new CylinderGeometry(meta.radius, meta.radius, meta.top, 256, 1, true)
+      .rotateX(Math.PI / 2).translate(meta.centre[0], meta.centre[1], meta.top / 2);
+    return { meta, ground: cityGround(meta, ground), sky: skylineMaterial(meta, day, night), cylinder, blocks: cityMaterial() };
+  }, [data, invalidate]);
   const ref = useRef<InstancedMesh>(null!);
   useLayoutEffect(() => {
+    if (!data || !ref.current) return;
     const m = new Matrix4(), c = new Color();
-    blocks.forEach(({ box: [x0, y0, z0, x1, y1, z1], wall }, i) => {
-      m.makeScale(x1 - x0, y1 - y0, z1 - z0).setPosition((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    data.city.blocks.forEach(([x0, y0, x1, y1, h, wall], i) => {
+      m.makeScale(x1 - x0, y1 - y0, h + 0.6).setPosition((x0 + x1) / 2, (y0 + y1) / 2, (h - 0.6) / 2);
       ref.current.setMatrixAt(i, m);
-      ref.current.setColorAt(i, c.set(wall));
+      ref.current.setColorAt(i, c.set(data.city.walls[wall]));
     });
     ref.current.instanceMatrix.needsUpdate = true;
     if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true;
     ref.current.computeBoundingSphere();
-  }, [blocks]);
+    invalidate();
+  }, [data, parts, invalidate]);
+  if (!data || !parts) return null;
+  const { meta } = parts;
   return (
     <>
-      {/* Ground out to the horizon, under the site's own (which stops at 450 m). */}
-      <mesh position={[CENTRE.x, CENTRE.y, -0.09]}>
-        <circleGeometry args={[3000, 64]} />
-        <meshStandardMaterial color="#958b78" roughness={1} />
+      {/* Ground out to the panorama, under the site's own (which stops at 450 m). */}
+      <mesh position={[meta.centre[0], meta.centre[1], -0.09]} material={parts.ground}>
+        <circleGeometry args={[meta.radius + 2, 128]} />
       </mesh>
-      <instancedMesh ref={ref} args={[undefined, material, blocks.length]} frustumCulled={false}>
+      <instancedMesh ref={ref} args={[undefined, parts.blocks, data.city.blocks.length]} frustumCulled={false}>
         <boxGeometry />
       </instancedMesh>
+      <mesh geometry={parts.cylinder} material={parts.sky} frustumCulled={false} renderOrder={-0.2} />
     </>
   );
 }
@@ -232,14 +325,20 @@ function bench(): Record<"wood" | "metal", BufferGeometry> {
   };
 }
 
-export function Surroundings({ dressing, castShadows, night, clearings = NO_CLEARINGS }:
+/** `clearings` ([x, y, radius] round the landmarks) are kept free of the far
+ *  city's blocks in the Blender layout (render_backdrop.py reads landmarks.json). */
+export function Surroundings({ dressing, castShadows, night }:
   { dressing: Dressing; castShadows: boolean; night: boolean; clearings?: [number, number, number][] }) {
-  const { people, benches, bins } = useMemo(() => streetLife(dressing), [dressing]);
+  const { people: everyone, benches, bins } = useMemo(() => streetLife(dressing), [dressing]);
+  const people = useMemo(() => {
+    const keep = Math.max(1, Math.round(1 / DENSITY.people));
+    return everyone.filter((_, i) => i % keep === 0);
+  }, [everyone]);
   const seat = useMemo(bench, []);
   const bin = useMemo(() => new CylinderGeometry(0.24, 0.21, 0.8, 12).rotateX(Math.PI / 2).translate(0, 0, 0.4), []);
   return (
     <>
-      <DistantCity clearings={clearings} />
+      <DistantCity />
       <Streetscape dressing={dressing} castShadows={castShadows} />
       <Neighbours dressing={dressing} night={night} castShadows={castShadows} />
       <People people={people} castShadows={castShadows} />

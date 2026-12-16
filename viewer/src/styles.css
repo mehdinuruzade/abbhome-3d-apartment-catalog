@@ -1084,3 +1084,12 @@ button.ghost.small svg { width: 15px; height: 15px; }
   .tooltip.docked .tip-keys { display: none; }
   .catalog:has(.tooltip.docked) .camera-bar { visibility: hidden; }
 }
+
+/* Plan thumbnails as the furnished renders (Units.tsx) */
+.plan-thumb.photo { object-fit: contain; background: #fafafa; border-radius: 6px; }
+.results .result-card { grid-template-columns: 92px 1fr; }
+.results .result-card .plan-thumb { width: 92px; height: 76px; }
+@media (max-width: 719px) {
+  .results .result-card { grid-template-columns: 80px 1fr; }
+  .results .result-card .plan-thumb { width: 80px; height: 66px; }
+}

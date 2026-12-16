@@ -1,0 +1,26 @@
+{
+ "centre": [
+  17.3,
+  13.5
+ ],
+ "radius": 1600.0,
+ "height": 100.0,
+ "lat": [
+  -4.5,
+  6.75
+ ],
+ "top": 289.4,
+ "ground": {
+  "centre": [
+   17.3,
+   13.5
+  ],
+  "half": 1650.0
+ },
+ "ring": [
+  235.0,
+  1450.0
+ ],
+ "radiance_scale": 0.5,
+ "note": "building metres; skyline: u = 0.5 - atan2(dy, dx) / 2pi (east at 0.5, north at 0.25), v linear in latitude; packed: u < 0.5 in the top half"
+}

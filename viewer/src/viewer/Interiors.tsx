@@ -8,6 +8,7 @@ import { interiorOf, itemRect, type Item, type Wall, type WallKind } from "../ca
 import type { Apartment, CoreFeature, Facade, RoomKind } from "../catalog/types";
 import { placeBoxes } from "./geometry";
 import { useT } from "../i18n";
+import { DARK_FLOORS, type Finish } from "./shared";
 import { NOISE_FNS, worldVaryings } from "./surfaces";
 
 // The furnished floor view: walls cut at WALL_H with windows and open doors,
@@ -28,7 +29,7 @@ export type Mat =
 
 /** Finishing packages for the inside view: the light one is the default
  *  everywhere; the dark one swaps woods, cabinetry, fabrics and floors. */
-export type Finish = "light" | "dark";
+export type { Finish };
 
 const MATERIALS: Record<Mat, { color: string; roughness?: number; metalness?: number; opacity?: number }> = {
   wall: { color: "#f4f1ec", roughness: 0.9 },
@@ -67,10 +68,7 @@ const DARK_FINISH: Partial<Record<Mat, string>> = {
   fabric: "#cfc5b6", fabricDark: "#ada291", blanket: "#7f6b58", rug: "#4a4540", curtain: "#8c8273",
   wall: "#ece7df", skirting: "#4a4440", frame: "#2c2f33", tile: "#7d7b77", art: "#9b7f5c",
 };
-/** Floor colours of the dark package (the light one is ROOM_FILL): walnut, slate, dark ceramic. */
-export const DARK_FLOORS: Record<RoomKind, string> = {
-  living: "#7a5a3f", bedroom: "#83634a", hall: "#6e523b", kitchen: "#5f5c57", bathroom: "#6b7073", balcony: "#8a7a62",
-};
+export { DARK_FLOORS };
 const ROUND = new Set<Mat>(["leaf"]);
 // Upholstery and bedding: drawn with rounded edges, one merged mesh per material.
 export const SOFT = new Set<Mat>(["fabric", "fabricDark", "linen", "blanket"]);

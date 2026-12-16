@@ -1,40 +1,68 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
 
+type Download = { progress: number | null; url: string | null };
+interface Entry { state: Download; listeners: Set<(s: Download) => void>; abort: AbortController; blobUrl: string | null; users: number }
+const downloads = new Map<string, Entry>();
+
+/** Starts downloading the model (once per URL) without waiting for the scene:
+ *  the catalog calls it as soon as it knows 3D will be shown, so the model
+ *  arrives alongside the apartment data and the scene's code. */
+export function prefetchModel(url: string): Entry {
+  let e = downloads.get(url);
+  if (e) return e;
+  const entry: Entry = { state: { progress: 0, url: null }, listeners: new Set(), abort: new AbortController(), blobUrl: null, users: 0 };
+  downloads.set(url, entry);
+  const set = (s: Download) => {
+    entry.state = s;
+    entry.listeners.forEach((l) => l(s));
+  };
+  (async () => {
+    try {
+      const res = await fetch(url, { signal: entry.abort.signal });
+      if (!res.ok || !res.body) throw new Error(String(res.status));
+      const total = Number(res.headers.get("content-length")) || 0;
+      const reader = res.body.getReader();
+      const parts: Uint8Array[] = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        loaded += value.length;
+        set({ progress: total ? loaded / total : null, url: null });
+      }
+      entry.blobUrl = URL.createObjectURL(new Blob(parts, { type: "model/gltf-binary" }));
+      set({ progress: 1, url: entry.blobUrl });
+    } catch {
+      if (!entry.abort.signal.aborted) set({ progress: 1, url });
+    }
+  })();
+  return entry;
+}
+
 /** Downloads the model with progress, then hands it to the viewer as a local
  *  blob URL (the loader can't report bytes itself). `progress` is 0 to 1, or
  *  null while the size is unknown. Falls back to the plain URL if streaming
- *  isn't possible. */
+ *  isn't possible. Shares a download prefetchModel() started. */
 export function useModelDownload(url: string) {
-  const [state, setState] = useState<{ progress: number | null; url: string | null }>({ progress: 0, url: null });
+  const [state, setState] = useState<Download>(() => downloads.get(url)?.state ?? { progress: 0, url: null });
   useEffect(() => {
-    let live = true, blobUrl: string | null = null;
-    const abort = new AbortController();
-    (async () => {
-      try {
-        const res = await fetch(url, { signal: abort.signal });
-        if (!res.ok || !res.body) throw new Error(String(res.status));
-        const total = Number(res.headers.get("content-length")) || 0;
-        const reader = res.body.getReader();
-        const parts: Uint8Array[] = [];
-        let loaded = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          parts.push(value);
-          loaded += value.length;
-          if (live) setState({ progress: total ? loaded / total : null, url: null });
-        }
-        blobUrl = URL.createObjectURL(new Blob(parts, { type: "model/gltf-binary" }));
-        if (live) setState({ progress: 1, url: blobUrl });
-      } catch {
-        if (live) setState({ progress: 1, url });
-      }
-    })();
+    const entry = prefetchModel(url);
+    entry.users++;
+    entry.listeners.add(setState);
+    setState(entry.state);
     return () => {
-      live = false;
-      abort.abort();
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      entry.users--;
+      entry.listeners.delete(setState);
+      // Let go of the download (and its copy in memory) once nothing uses it;
+      // a moment later, so a remount (React's strict mode) keeps it.
+      setTimeout(() => {
+        if (entry.users > 0 || downloads.get(url) !== entry) return;
+        downloads.delete(url);
+        entry.abort.abort();
+        if (entry.blobUrl) URL.revokeObjectURL(entry.blobUrl);
+      }, 1000);
     };
   }, [url]);
   return state;

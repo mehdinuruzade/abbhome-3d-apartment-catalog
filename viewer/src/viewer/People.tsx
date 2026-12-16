@@ -18,7 +18,8 @@ const LEGS = ["#23272e", "#3b4a63", "#5c5148", "#2b2b2b", "#7d7a72", "#4a3f36", 
 const BAGS = ["#2a2622", "#6b4a32", "#384048", "#8c2f2f"];
 
 const HIP = 0.86, SHOULDER = 1.38;
-const STILL = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+// Nobody walks: the scene is drawn only when the view changes, to spare the visitor's processor.
+const STILL = true;
 
 /** Someone walking back and forth along `dir` around `at` (span 0: standing, facing `heading`). */
 export interface Person {

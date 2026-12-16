@@ -1,6 +1,8 @@
 import type {
   Apartment, ApartmentsFile, Cell, CellsFile, CorePlan, Dressing, Floor, LandmarksFile, Room, RoomKind, Status, Tower,
 } from "./types";
+import { applyProperty, fetchProperties, linkProperties, type AbbProperty, type AbbSource } from "./abb";
+import { ABB } from "../config";
 
 /** Everything the viewer needs, with lookups by ID. Apartments can come from
  *  apartments.json today and from the back-office API later: only the
@@ -23,6 +25,8 @@ export interface Catalog {
   landmarks: LandmarksFile | null;
   /** The apartments came from the sales API (live statuses and prices), not the static file. */
   live: boolean;
+  /** ABB Home's live data, when any of it was linked (for refreshing it). */
+  abb?: AbbSource | null;
 }
 
 export function buildCatalog(cellsFile: CellsFile, apartmentsFile: ApartmentsFile,
@@ -62,18 +66,58 @@ export interface LiveApartments {
 /** `api`: the live data API (GET <api>apartments, see LiveApartments); its
  *  statuses and prices are laid over apartments.json. If it is null or
  *  doesn't answer, apartments.json is used as it is (`live` false). */
-export async function loadCatalog(base = "/", api: string | null = null): Promise<Catalog> {
-  const [cells, apartments, dressing, landmarks, sales] = await Promise.all([
+export async function loadCatalog(base = "/", api: string | null = null, abb: AbbSource | null = ABB): Promise<Catalog> {
+  const [cells, apartments, dressing, landmarks, sales, real] = await Promise.all([
     fetchJson<CellsFile>(`${base}cells.json`),
     fetchJson<ApartmentsFile>(`${base}apartments.json`),
     // Trees, cars, landmarks and street names are decoration: the catalog works without them.
     fetchJson<Dressing>(`${base}site.json`).catch(() => undefined),
     fetchJson<LandmarksFile>(`${base}landmarks.json`).catch(() => null),
     api ? fetchJson<LiveApartments>(`${api}apartments`).catch(() => null) : null,
+    abb ? fetchAbb(abb) : null,
   ]);
-  const catalog = buildCatalog(cells, apartments, dressing, landmarks);
+  // ABB Home's live data, tower by tower: its apartments are linked to the
+  // model's, which take their number, area, price and status. In a tower whose
+  // data is complete (most of its floors are there), model apartments with no
+  // real counterpart are left out: they are not sold as apartments.
+  const links = new Map<string, AbbProperty>();
+  let listed = apartments.apartments;
+  for (const [tower, properties] of real ?? []) {
+    const mine = listed.filter((a) => a.tower === tower);
+    const found = linkProperties(mine, properties);
+    for (const [id, p] of found) links.set(id, p);
+    const floors = new Set(mine.map((a) => a.floor)), covered = new Set(properties.map((p) => Number(p.floorNumber)));
+    const complete = [...floors].filter((f) => covered.has(f)).length >= floors.size / 2;
+    if (complete) listed = listed.filter((a) => a.tower !== tower || found.has(a.id));
+  }
+  const catalog = buildCatalog(cells, { ...apartments, apartments: listed }, dressing, landmarks);
   if (sales) applySales(catalog, sales);
-  return { ...catalog, live: sales !== null };
+  for (const [id, p] of links) {
+    const apt = catalog.apartmentById.get(id);
+    if (apt) applyProperty(apt, p);
+  }
+  return { ...catalog, live: sales !== null || links.size > 0, abb: links.size > 0 ? abb : null };
+}
+
+/** Each tower's real apartments (a tower whose building doesn't answer is skipped). */
+async function fetchAbb(abb: AbbSource): Promise<[string, AbbProperty[]][]> {
+  const towers = await Promise.all(Object.entries(abb.buildings).map(async ([tower, id]) =>
+    [tower, await fetchProperties(abb.api, id).catch(() => [] as AbbProperty[])] as [string, AbbProperty[]]));
+  return towers.filter(([, list]) => list.length > 0);
+}
+
+/** Fetches ABB Home's data again and writes any change into the linked apartments; true if anything changed. */
+async function refreshAbb(catalog: Catalog): Promise<boolean> {
+  if (!catalog.abb) return false;
+  const byProperty = new Map(catalog.apartments.flatMap((a) => (a.propertyId ? [[a.propertyId, a] as const] : [])));
+  let changed = false;
+  for (const [, properties] of await fetchAbb(catalog.abb)) {
+    for (const p of properties) {
+      const apt = byProperty.get(p.propertyId);
+      if (apt && applyProperty(apt, p)) changed = true;
+    }
+  }
+  return changed;
 }
 
 /** Lays live statuses and prices over the catalog's apartments, in place; true if anything changed. */
@@ -94,9 +138,11 @@ function applySales(catalog: Catalog, live: LiveApartments): boolean {
 /** Fetches the live statuses and prices and writes any change into the
  *  catalog's apartments in place (so everything keyed on them keeps its
  *  identity). True if anything changed; false too when the API is away. */
-export async function refreshSales(catalog: Catalog, api: string): Promise<boolean> {
+export async function refreshSales(catalog: Catalog, api: string | null): Promise<boolean> {
   try {
-    return applySales(catalog, await fetchJson<LiveApartments>(`${api}apartments`));
+    const own = api ? applySales(catalog, await fetchJson<LiveApartments>(`${api}apartments`)) : false;
+    const real = await refreshAbb(catalog);          // ABB Home's data last: it wins over the demo's
+    return own || real;
   } catch {
     return false;
   }

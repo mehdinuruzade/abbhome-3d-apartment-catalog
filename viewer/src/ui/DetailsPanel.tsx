@@ -5,9 +5,8 @@ import { track } from "../analytics";
 import { toggleFavourite, useFavourites } from "../catalog/favourites";
 import { interiorOf } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
-import { compassPoint, formatPriceIn, roomName, shortDate, useLang, useT } from "../i18n";
-import type { SunDay } from "../sun/solar";
-import { apartmentSun } from "./ComparePanel";
+import { formatPriceIn, roomName, useLang, useT } from "../i18n";
+import { UnitRender, useLevels } from "../levels/renders";
 import { CoreDrawing, DoorsDrawing, FinishDefs, FurnitureDrawing, RoomFloors, WallsDrawing } from "./PlanDrawing";
 
 interface Props {
@@ -17,8 +16,6 @@ interface Props {
   onClose: () => void;
   onShowFloor: (floor: number | null, tower?: string) => void;
   onEnquire?: (apt: Apartment) => void;
-  /** The sun on a date (the sun study's, or today), for the apartment's hours of direct sun. */
-  sun: { day: SunDay; date: string };
   /** Another apartment: the next one on the floor, or the same layout on another floor. */
   onSelect: (apt: Apartment) => void;
   /** Go inside: the dollhouse, or straight onto the balcony. */
@@ -50,7 +47,6 @@ const ICONS = {
   link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
   check: <path d="m5 12 5 5 9-10" />,
   expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
-  sun: <path d="M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />,
 };
 const Icon = ({ name }: { name: keyof typeof ICONS }) => <svg viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>;
 
@@ -59,14 +55,14 @@ const Icon = ({ name }: { name: keyof typeof ICONS }) => <svg viewBox="0 0 24 24
  *  (which opens large), its rooms, the same layout on other floors and where it
  *  sits on the floor. Apply, the PDF and the link stay at the foot. On a phone
  *  it is a sheet: half open at first, the handle (or a scroll) opens it fully. */
-export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, onEnquire, sun, onSelect, onInside, onBrochure }: Props) {
+export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, onEnquire, onSelect, onInside, onBrochure }: Props) {
   const t = useT();
   const lang = useLang();
-  // Sun on the apartment's outside walls: the facades its cells touch.
-  const light = apartmentSun(catalog, apt, sun.day);
-  const sides = light.bearings.map((b) => compassPoint(b, t));
   const [copied, setCopied] = useState(false);
   const [bigPlan, setBigPlan] = useState(false);
+  // The furnished render of this apartment's type, or the drawn plan where there is none.
+  const levels = useLevels();
+  const rendered = !!levels?.units[apt.type];
   const [full, setFull] = useState(() => !NARROW());
   const status = STATUS[apt.status];
   const saved = useFavourites().includes(apt.id);
@@ -145,13 +141,6 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
           </button>
         </div>
 
-        <div className="sun-card">
-          <span className="sun-card-icon"><Icon name="sun" /></span>
-          {sides.length > 0 ? (
-            <p>{t.sunLine(light.hours.toFixed(1), shortDate(sun.date, t), sides.join(` ${t.and} `), sides.length > 1)}</p>
-          ) : <p>{t.noOutsideWalls}</p>}
-        </div>
-
         {apt.rooms.length > 0 && (
           <section className="details-section">
             <div className="section-head">
@@ -159,7 +148,8 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
               <button className="ghost small" onClick={() => setBigPlan(true)}><Icon name="expand" />{t.enlargePlan}</button>
             </div>
             <button className="plan-frame" onClick={() => setBigPlan(true)} aria-label={t.enlargePlan}>
-              <ApartmentPlan catalog={catalog} apt={apt} key={lang} />
+              {rendered ? <UnitRender levels={levels!} catalog={catalog} apt={apt} />
+                : <ApartmentPlan catalog={catalog} apt={apt} key={lang} />}
             </button>
             <p className="plan-note">{t.illustrative}</p>
           </section>
@@ -219,7 +209,8 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
               </div>
               <button className="icon" autoFocus onClick={() => setBigPlan(false)} aria-label={t.close}>×</button>
             </header>
-            <ApartmentPlan catalog={catalog} apt={apt} key={`big-${lang}`} />
+            {rendered ? <UnitRender levels={levels!} catalog={catalog} apt={apt} />
+              : <ApartmentPlan catalog={catalog} apt={apt} key={`big-${lang}`} />}
             <p className="plan-note">{t.illustrative}</p>
           </div>
         </div>,

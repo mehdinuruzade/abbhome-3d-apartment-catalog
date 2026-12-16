@@ -1,10 +1,11 @@
-import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ElementRef, type RefObject } from "react";
+import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ElementRef } from "react";
 import type CameraControlsImpl from "camera-controls";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { CameraControls, ContactShadows, Html, Line, useGLTF } from "@react-three/drei";
+import { CameraControls, ContactShadows, Html, Line, PerformanceMonitor } from "@react-three/drei";
+import { useGLTF } from "./gltf";     // with the Draco decoder served from web/draco/
 import {
-  AgXToneMapping, Box3, Color, InstancedMesh, MathUtils, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane,
-  Raycaster, Vector3, type Material, type Texture,
+  AgXToneMapping, Box3, Color, InstancedMesh, MathUtils, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, Raycaster, RepeatWrapping, SRGBColorSpace, TextureLoader, Vector3, type Material,
+  type Texture,
 } from "three";
 import { cellsOf, ROOM_FILL, roomAnchor, STATUS, towerCentre, type Catalog } from "../catalog/catalog";
 import type { Apartment, Cell, Facade, Room, RoomKind, Tower } from "../catalog/types";
@@ -21,47 +22,21 @@ import { Surroundings } from "./Surroundings";
 import { landmarkClearings, Landmarks } from "./Landmarks";
 import { FINISH_CODE, FloorInteriors, floorTileMaterial, WALL_H, type Finish } from "./Interiors";
 import { aptBounds, ApartmentInside, balconyOf, EYE, floorTop, roomShot, type InsideMode } from "./Inside";
-import { outlineRects, placeBoxes, prismEdges, shellGeometry, type Box, type Rect } from "./geometry";
+import { insidePolygon, outlineRects, placeBoxes, prismEdges, shellGeometry, type Box, type Pt, type Rect } from "./geometry";
 import { roomName, useT } from "../i18n";
 import {
   addFoliage, addGroundWear, addRoomsBehindGlass, addSurfaceDetail, addWeathering, DETAILED, FOLIAGE, NIGHT, WORN,
 } from "./surfaces";
-import { slabs, speckle, windowAtlas, WINDOW_COLS, WINDOW_ROWS } from "./textures";
+import { speckle, windowAtlas, WINDOW_COLS, WINDOW_ROWS } from "./textures";
+import { GROUND_URL, LOW_POWER } from "./assets";
+import { bakeLight } from "./baked";
+import { BakedLight } from "./BakedLight";
+import type { CameraCommands, CameraPreset, Hover, PickKind, PointerInfo } from "./shared";
 
-export interface PointerInfo {
-  x: number;
-  y: number;
-}
-
-/** What the pointer is on: a whole tower (complex view, or another tower than
- *  the focused one), or a floor of the focused tower and the apartment there
- *  (null over the core or the shops). */
-export interface Hover {
-  tower: string;
-  floor: number | null;
-  apt: Apartment | null;
-}
-
-export type PickKind = "click" | "double";
-
-/** Camera views on the buttons under the scene (and `?view=` in the address bar). */
-export type CameraPreset = "front" | "back" | "top" | "courtyard";
-export const CAMERA_PRESETS: CameraPreset[] = ["front", "back", "top", "courtyard"];
-
-/** Requests from the camera buttons; each counter goes up once per press. */
-export interface CameraCommands {
-  preset: CameraPreset | null;
-  reset: number;
-  north: number;
-  /** Slow turn round the complex until the visitor first touches anything. */
-  autoRotate: boolean;
-  /** The compass needle, turned every frame to point north on screen. */
-  needle: RefObject<SVGGElement>;
-  /** The visitor moved the camera by hand. */
-  onUserMove: () => void;
-  /** The mini plan's "you are here" marker, moved every frame while standing in the apartment. */
-  marker: RefObject<SVGGElement>;
-}
+// The interface's types and camera names live in ./shared (free of three.js,
+// so the catalog can use them before this scene is loaded).
+export { CAMERA_PRESETS } from "./shared";
+export type { CameraCommands, CameraPreset, Hover, PickKind, PointerInfo } from "./shared";
 
 export interface BuildingViewerProps {
   catalog: Catalog;
@@ -104,16 +79,19 @@ const SITE_MATERIALS = new Set([
   "ground", "footpath", "paving", "asphalt", "grass", "curb", "hedge", "flowers", "fence", "bark", "foliage",
   "foliage_dark", "context", "context_roof", "context_windows",
 ]);
-const THIN = new Set(["louver", "railing", "frame", "glass_rail"]);
 
 // Floor view cuts the building this far above the floor and lays the floor's
 // plan flat on the cut, so leftover walls never poke through it.
 const CUT_HEIGHT = 1.2;
 const PLATE = 0.12;
 
-// Phones and tablets get smaller shadow maps and no tree shadows.
-const LOW_POWER = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
-const EFFECTS = !LOW_POWER && new URLSearchParams(location.search).get("fx") !== "0";
+// Screen-space AO and SMAA only on request (`?fx=1`): the day's light and
+// occlusion are baked (baked.ts), and the canvas's own antialiasing is cheaper.
+const EFFECTS = !LOW_POWER && new URLSearchParams(location.search).get("fx") === "1";
+// Materials of the ground, lit by the baked top-down map round the complex.
+const GROUND_MATERIALS = new Set(["ground", "footpath", "paving", "asphalt", "grass", "curb", "paint", "rubber"]);
+// Materials with a place in the model's occlusion atlas (blender/export_web.py AO_MATERIALS).
+const ATLAS_MATERIALS = new Set(["stone", "glass", "wood", "wood_dark", "metal", "fascia", "fence"]);
 
 export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewerProps) {
   const { catalog, tower, floor, onHover, selected } = props;
@@ -135,13 +113,18 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
     return { tower: selected!.tower, box: [x0 - 0.02, y0 - 0.02, z - 0.05, x1 + 0.02, y1 + 0.02, z + 2.85] as Box };
   }, [walking, catalog, selected]);
   const ground = toWorld(catalog.centre[0], catalog.centre[1], 0.03);
+  // The frame rate fell and stayed low: one pixel per CSS pixel and no post effects from then on.
+  const [slow, setSlow] = useState(false);
   const clearings = useMemo(() => landmarkClearings(catalog.landmarks), [catalog]);
   return (
     <Canvas
-      shadows
+      // No shadow map: shadows are baked (BakedLight).
+      // Drawn only when something changes (the camera, a selection, a texture arriving): an idle catalog costs nothing.
+      frameloop="demand"
       camera={{ fov: 38, near: 0.5, far: 6000 }}
-      // Phones and tablets draw at most 1.5 pixels per CSS pixel: sharp enough, a lot less to shade.
-      dpr={LOW_POWER ? [1, 1.5] : [1, 2]}
+      // Fewer pixels than the screen has where it has many: sharp enough, a lot less to shade.
+      // If the frame rate still drops, the resolution steps down (PerformanceMonitor below).
+      dpr={slow ? 1 : LOW_POWER ? [1, 1.25] : [1, 1.5]}
       onCreated={({ gl, scene, get }) => {
         if (import.meta.env.DEV) Object.assign(window, { __scene: scene, __three: get });   // for debugging in the console
         gl.localClippingEnabled = true;
@@ -152,15 +135,19 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
     >
       <color attach="background" args={[props.time === "night" ? "#0b111c" : "#a9c3dc"]} />
       {/* Ambient occlusion and antialiasing; phones and tablets go without (`?fx=0` turns them off). */}
-      {EFFECTS && <PostEffects />}
+      <Settle watch={[props.tower, props.floor, props.selected?.id, props.time, props.inside, props.finish, props.hover, props.highlighted, props.salesVersion, slow]} />
+      <PerformanceMonitor onDecline={() => setSlow(true)} flipflops={2} />
+      {EFFECTS && !slow && <PostEffects ao={inside === null} />}
       <Snapshot />
       <Atmosphere site={catalog.site} time={props.time} lowPower={LOW_POWER} study={!!props.sunStudy} />
+      <BakedLight night={props.time === "night"} study={!!props.sunStudy}
+        cut={clipAt !== null && clipTower ? catalog.towerById.get(clipTower)!.rect as Rect : null} />
       <Suspense fallback={null}>
         <Building url={props.modelUrl} towers={catalog.towers} clipAt={clipAt} clipTower={clipTower} night={props.time === "night"}
           hollow={hollow} onReady={props.onReady} />
         {/* Soft shadows where buildings, trees and cars meet the ground, drawn once. */}
         <ContactShadows frames={1} position={ground.toArray()} scale={360} resolution={1024}
-          far={14} blur={2.4} opacity={0.42} color="#1d2531" />
+          far={14} blur={2.4} opacity={0.3} color="#1d2531" />
         {/* Inside the Suspense so the first framing can test views against the loaded neighbours. */}
         <CameraRig catalog={catalog} selected={props.selected} tower={tower} floor={floor} plateZ={plateZ}
           commands={props.camera} inside={inside} />
@@ -190,14 +177,25 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
 
 // ------------------------------------------------------------------ scene --
 
-/** Tiling textures for the model's surfaces, by material name: [texture, metres per tile]. */
-const SURFACES: Record<string, () => [Texture, number]> = {
+/** A scanned ground texture (Poly Haven, CC0; web/env, from blender/export_sky.py). */
+function scanned(name: string): Texture {
+  const t = new TextureLoader().load(GROUND_URL(name));
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Tiling textures for the model's surfaces, by material name: [texture,
+ *  metres per tile, tint multiplied on it]. Asphalt, paving and lawns are
+ *  scanned; the rest is drawn in the browser (textures.ts). */
+const SURFACES: Record<string, () => [Texture, number, string?]> = {
   ground: () => [speckle([150, 140, 122], 24, 11), 10],
-  asphalt: () => [speckle([74, 76, 80], 10, 12, 0.16), 7],
-  paving: () => [slabs([156, 156, 152], 8, 13), 4],
-  footpath: () => [slabs([160, 156, 148], 6, 14), 3],
+  asphalt: () => [scanned("asphalt"), 6, "#c9c9cc"],
+  paving: () => [scanned("paving"), 3.2, "#fbf9f4"],
+  footpath: () => [scanned("paving"), 2.6, "#fffdf8"],
   curb: () => [speckle([184, 182, 176], 8, 15), 2],
-  grass: () => [speckle([84, 112, 60], 26, 16, 0.14), 6],
+  grass: () => [scanned("grass"), 3.5, "#c4ffaa"],
   context_roof: () => [speckle([96, 96, 96], 14, 17), 8],
 };
 
@@ -217,10 +215,12 @@ function dressMaterials(scene: Object3D): MeshStandardMaterial[] {
     done.add(mat);
     const surface = SURFACES[mat.name];
     if (surface) {
-      const [map, tile] = surface();
+      const [map, tile, tint] = surface();
       map.repeat.set(1 / tile, 1 / tile);
       mat.map = map;
-      mat.color.set("#ffffff");
+      mat.color.set(tint ?? "#ffffff");
+      // Lawns: the scan is a dry meadow; push it to a watered summer green.
+      if (mat.name === "grass") mat.color.setRGB(0.62, 1.0, 0.42, SRGBColorSpace);
       if (WORN.has(mat.name)) addGroundWear(mat);
     } else if (mat.name === "context") {
       const { map, roughness, emissive } = windowAtlas(21);
@@ -301,12 +301,19 @@ function Building({ url, towers, clipAt, clipTower, night, hollow, onReady }: {
         if (!copies.has(key)) copies.set(key, mat.clone());
         mesh.material = copies.get(key)!;
       }
-      // On phones the thin parts (slats, railings, frames) cast no shadow: a
-      // third of the tower's triangles, drawn again for the shadow map.
-      mesh.castShadow = !mat.transparent && !(LOW_POWER && THIN.has(mat.name));
-      mesh.receiveShadow = true;
     });
-    return dressMaterials(scene);
+    const glowing = dressMaterials(scene);
+    // The baked daylight: the towers, podium and site parts from the model's
+    // occlusion atlas, the ground from the top-down map, the rest from the sun height map.
+    scene.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh) return;
+      const mat = mesh.material as MeshStandardMaterial;
+      const atlas = mat.aoMap || (ATLAS_MATERIALS.has(mat.name) && mesh.geometry.getAttribute("uv"));
+      bakeLight(mat, GROUND_MATERIALS.has(mat.name) ? "ground" : atlas ? "atlas" : "height", towerOf(mesh),
+        mesh.geometry.getAttribute("uv1") ? 1 : 0);
+    });
+    return glowing;
   }, [scene, towers]);
   useEffect(() => {
     NIGHT.value = night ? 1 : 0;
@@ -858,8 +865,15 @@ function frame(view: View, camera: PerspectiveCamera, size: { width: number; hei
 
 type Controls = ElementRef<typeof CameraControls>;
 
-// The orbit target stays over the site and the streets round it.
-const BOUNDS = new Box3(new Vector3(-70, 0, -140), new Vector3(170, 90, 60));
+// The orbit target stays over the complex: its plot (building x -17..113,
+// y -12..83) and 15 m round it, from the ground to just over the roofs
+// (world coordinates: x east, y up, z south).
+const BOUNDS = new Box3(new Vector3(-32, 0, -98), new Vector3(128, 58, 27));
+/** Looking down at least this far (degrees above the horizon) close in and far
+ *  out: far out the camera looks down steeply enough that the horizon and the
+ *  end of the built city stay out of the frame. */
+const PITCH = { near: 9, far: 27, nearDistance: 60, farDistance: 240 };
+const MIN_EYE = 16;             // metres above the ground the camera keeps outside: over the tree crowns and street life
 const SPIN = 0.05;              // radians a second, the complex view's slow turn
 
 /** The dollhouse: the apartment from above and in front of its tower, 50° down. */
@@ -878,7 +892,7 @@ type Lens = "outside" | "dollhouse" | "walk";
 /** Camera and controls for each way of looking: orbiting outside, round the
  *  dollhouse, or looking round from eye height (a wide lens, drag turns the
  *  head, the wheel or a pinch zooms the lens instead of moving). */
-function setLens(c: Controls, camera: PerspectiveCamera, lens: Lens) {
+function setLens(c: Controls, camera: PerspectiveCamera, lens: Lens, farthest: number) {
   const A = (c.constructor as typeof CameraControlsImpl).ACTION;
   const walk = lens === "walk";
   camera.fov = walk ? 68 : 38;
@@ -886,10 +900,11 @@ function setLens(c: Controls, camera: PerspectiveCamera, lens: Lens) {
   camera.near = walk ? 0.1 : 0.5;
   camera.far = walk ? 5000 : 6000;
   camera.updateProjectionMatrix();
-  c.minDistance = walk ? 0.001 : lens === "dollhouse" ? 4 : 12;
-  c.maxDistance = lens === "dollhouse" ? 70 : 260;
+  c.minDistance = walk ? 0.001 : lens === "dollhouse" ? 4 : 10;
+  c.maxDistance = lens === "dollhouse" ? 70 : lens === "walk" ? 260 : farthest;
   c.minPolarAngle = walk ? Math.PI * 0.12 : 0;
-  c.maxPolarAngle = walk ? Math.PI * 0.88 : Math.PI * 0.49;
+  // Outside, the lowest pitch follows the distance every frame (CameraRig).
+  c.maxPolarAngle = walk ? Math.PI * 0.88 : lens === "dollhouse" ? Math.PI * 0.46 : Math.PI / 2 - MathUtils.degToRad(PITCH.near);
   c.azimuthRotateSpeed = c.polarRotateSpeed = walk ? -0.35 : 1;
   c.dollyToCursor = !walk;
   c.minZoom = 1;
@@ -900,6 +915,24 @@ function setLens(c: Controls, camera: PerspectiveCamera, lens: Lens) {
   c.touches.two = walk ? A.TOUCH_ZOOM : A.TOUCH_DOLLY_TRUCK;
   c.touches.three = walk ? A.NONE : A.TOUCH_TRUCK;
   if (!walk) c.zoomTo(1, true);
+}
+
+/** With drawing on demand, things that arrive or settle over a moment
+ *  (textures, shadow maps, a selection's highlight) still need their frames:
+ *  keep drawing for a short while after the scene opens and after each change. */
+function Settle({ watch }: { watch: unknown[] }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    let frame = 0;
+    const until = performance.now() + 2500;
+    const tick = () => {
+      invalidate();
+      if (performance.now() < until) frame = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(frame);
+  }, watch);        // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
 }
 
 function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }: {
@@ -921,7 +954,10 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    setLens(c, camera, lens);
+    // The farthest the camera may go out: a little past the whole-complex view
+    // framed for this screen, so the complex always fills a good part of it.
+    const whole = frame(complexView(catalog), camera, size, false, dom);
+    setLens(c, camera, lens, Math.max(150, whole.position.distanceTo(complexView(catalog).target) * 1.12));
     // The details panel is put away while inside the apartment.
     const detailsOpen = selected !== null && inside === null;
     // In floor view, an apartment selected on that floor is shown up close.
@@ -998,14 +1034,55 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     const c = ref.current;
     if (!c) return;
     c.setBoundary(BOUNDS);
+    c.boundaryFriction = 0.15;
     c.addEventListener("controlstart", onUserMove);
     return () => c.removeEventListener("controlstart", onUserMove);
   }, [onUserMove]);
 
+  // Outside, the camera never ends up inside a tower or a neighbouring block:
+  // if a move would put it there, it is brought back out along its line to the
+  // target (towards the target, or away from it when the target is on that
+  // building's own facade). Volumes in building metres: [x0, y0, x1, y1, top]
+  // boxes for the towers, outlines with a height for the neighbours.
+  const solids = useMemo(() => ({
+    boxes: catalog.towers.map((t) => towerBox(catalog, t.id, 1.2)),
+    blocks: (catalog.dressing.blocks ?? []).map(([h, , outline]) => ({ h: h + 1.5, outline: outline as Pt[] })),
+  }), [catalog]);
+  const insideSolid = (x: number, y: number, z: number) =>
+    solids.boxes.some(([x0, y0, , x1, y1, z1]) => x > x0 && x < x1 && y > y0 && y < y1 && z < z1) ||
+    solids.blocks.some(({ h, outline }) => z < h && insidePolygon(x, y, outline));
   const look = useMemo(() => new Vector3(), []);
+  const probe = useMemo(() => new Vector3(), []), probe2 = useMemo(() => new Vector3(), []);
   useFrame((_, dt) => {
     const c = ref.current;
     if (c && autoRotate) c.rotate(SPIN * Math.min(dt, 0.1), 0, false);
+    if (c && lens === "outside") {
+      // The lowest pitch: steeper the farther out, and never below MIN_EYE.
+      c.getTarget(look);
+      // Zoomed in on the ground, stay far enough out to keep over the crowns.
+      c.minDistance = Math.max(10, MIN_EYE + 2 - look.y);
+      const d = Math.max(c.distance, 1e-3);
+      const far = MathUtils.smoothstep(d, PITCH.nearDistance, PITCH.farDistance);
+      const pitch = Math.max(MathUtils.degToRad(MathUtils.lerp(PITCH.near, PITCH.far, far)),
+        Math.asin(MathUtils.clamp((MIN_EYE - look.y) / d, -1, 1)));
+      c.maxPolarAngle = Math.PI / 2 - pitch;
+      // camera-controls applies its limits only to new moves: bring the camera
+      // up (and out) when zooming has carried it under them.
+      if (c.polarAngle > c.maxPolarAngle + 0.004) c.rotatePolarTo(c.maxPolarAngle, true);
+      if (d < c.minDistance - 0.05) c.dollyTo(c.minDistance, true);
+      const p = camera.position;
+      if (plateZ === null && insideSolid(p.x, -p.z, p.y)) {
+        const dir = probe.copy(p).sub(look).normalize();
+        const out = insideSolid(look.x, -look.z, look.y) ? 1 : -1;
+        let dist = d;
+        for (let k = 0; k < 120 && dist > 1; k++) {
+          dist += out * 1;
+          const q = probe2.copy(look).addScaledVector(dir, dist);
+          if (!insideSolid(q.x, -q.z, q.y)) break;
+        }
+        c.dollyTo(dist + out * 1.5, false);
+      }
+    }
     // The compass: north's angle on screen, clockwise from up.
     if (needle.current) {
       // Which way is "up the screen" on the ground: where the camera looks, or

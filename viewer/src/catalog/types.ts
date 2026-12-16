@@ -118,6 +118,8 @@ export interface Apartment {
   rooms: Room[];
   status: Status;
   price: number | null;
+  /** ABB Home's id for this apartment, once linked to its live data (catalog/abb.ts). */
+  propertyId?: number;
 }
 
 export interface ApartmentsFile {

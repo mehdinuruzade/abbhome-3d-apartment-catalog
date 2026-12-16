@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import { HOST_SITE } from "../config";
-import { compassPoint, formatPriceIn, roomName, shortDate, useT } from "../i18n";
-import { localNow, sunDay } from "../sun/solar";
-import { apartmentSun } from "./ComparePanel";
+import { formatPriceIn, roomName, shortDate, useT } from "../i18n";
+import { localNow } from "../sun/solar";
 import { ApartmentPlan, FloorMiniMap } from "./DetailsPanel";
 import { SHOT_KEY } from "./brochureKey";
 import { qrMatrix } from "./qr";
@@ -12,13 +11,12 @@ import "./brochure.css";
 
 /** One apartment on an A4 page, for the browser's "Save as PDF": the building
  *  with the apartment picked out (a snapshot of the catalog's view), the facts
- *  and price, hours of sun today, the plan, the rooms, where it is on the
+ *  and price, the plan, the rooms, where it is on the
  *  floor, and the sales office. Opened as `?brochure=<id>`. */
 export default function Brochure({ catalog, id }: { catalog: Catalog; id: string }) {
   const t = useT();
   const apt = catalog.apartmentById.get(id);
   const today = useMemo(() => localNow().date, []);
-  const day = useMemo(() => sunDay(today, catalog.site.pin[0], catalog.site.pin[1]), [today, catalog]);
   const [shot] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SHOT_KEY) ?? "null");
@@ -41,8 +39,6 @@ export default function Brochure({ catalog, id }: { catalog: Catalog; id: string
     return () => clearTimeout(timer);
   }, [apt, t]);
   if (!apt) return <div className="catalog-status">{id}?</div>;
-  const light = apartmentSun(catalog, apt, day);
-  const sides = light.bearings.map((b) => compassPoint(b, t));
 
   return (
     <article className="brochure">
@@ -72,9 +68,6 @@ export default function Brochure({ catalog, id }: { catalog: Catalog; id: string
           <div><dt>{t.factBedrooms}</dt><dd>{apt.bedrooms}</dd></div>
           <div><dt>{t.factArea}</dt><dd>{formatArea(apt.area_m2)}</dd></div>
           <div><dt>{t.factPrice}</dt><dd>{formatPriceIn(apt.price, t)}</dd></div>
-          <div className="wide"><dt>☀</dt><dd>{sides.length
-            ? t.sunLine(light.hours.toFixed(1), shortDate(today, t), sides.join(` ${t.and} `), sides.length > 1)
-            : t.noOutsideWalls}</dd></div>
         </dl>
       </section>
 

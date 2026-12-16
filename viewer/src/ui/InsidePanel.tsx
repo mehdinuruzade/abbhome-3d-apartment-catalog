@@ -2,8 +2,7 @@ import type { RefObject } from "react";
 import { cellsOf, ROOM_FILL, roomAnchor, type Catalog } from "../catalog/catalog";
 import type { Apartment } from "../catalog/types";
 import { roomName, useT } from "../i18n";
-import { DARK_FLOORS, type Finish } from "../viewer/Interiors";
-import { balconyOf, type InsideMode } from "../viewer/Inside";
+import { balconyOf, DARK_FLOORS, type Finish, type InsideMode } from "../viewer/shared";
 
 /** The camera bar's buttons inside an apartment: the dollhouse, a room to
  *  stand in, the balcony, the finishing package, and the way out. */

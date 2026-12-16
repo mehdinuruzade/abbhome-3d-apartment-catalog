@@ -5,11 +5,12 @@ edit these by hand; rebuild them.
 
 | File | What it is |
 |---|---|
-| `building.glb` | The visual model with the site: one mesh per material, Draco-compressed, baked ambient occlusion in each material's occlusion texture. It holds tower A only; a viewer places A's meshes again for B and C (see Towers). Load it with three.js `GLTFLoader` + `DRACOLoader`. |
+| `building.glb` | The visual model with the site: one mesh per material, Draco-compressed, baked ambient occlusion in each material's occlusion texture. It holds tower A only; a viewer places A's meshes again for B and C (see Towers). Load it with three.js `GLTFLoader` + `DRACOLoader` (decoder in `draco/`); the occlusion texture inside is WebP (`EXT_texture_webp`). |
 | `ao.jpg` | The baked occlusion atlas on its own. It's already inside `building.glb`. |
+| `draco/` | three.js's Draco decoder (`draco_wasm_wrapper.js`, `draco_decoder.wasm`; `draco_decoder.js` for browsers without WebAssembly), so the catalog decodes the models without a CDN. |
 | `cells.json` | Every clickable cell: ID, floor, plan footprint, 3D pick box, which facades it touches, unit or core. Enough to build the hover/click layer and the back-office floor map. |
 | `apartments.json` | Default layout: the floor plan's 9 apartments on each of floors 2–14 (117 in all), each as a list of cell IDs with type, areas, room count and rooms. Seed data for the back office. |
-| `cells.glb` | The same cells as 3D boxes, one node per cell named by its ID, cell data in `extras` (three.js `userData`). Optional, since `cells.json` already has each box. |
+| `cells.glb` | The same cells as 3D boxes, one node per cell named by its ID, cell data in `extras` (three.js `userData`). Optional, since `cells.json` already has each box; the catalog does not load it. |
 | `site.json` | Trees (`[x, y, kind, size]`), parked cars (`[x, y, heading°, paint]`) and street lamps (`[x, y, heading° of the arm]`) around the building, in building metres. The viewer draws them as instances, so they are not in `building.glb`. |
 | `preview.html` | A plain viewer for checking the export: orbit, a live sun, baked occlusion on/off. Not the catalog. |
 

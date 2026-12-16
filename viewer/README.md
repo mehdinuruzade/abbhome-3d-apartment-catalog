@@ -33,6 +33,45 @@ below for every control).
   there zooms in on its plan in floor finishes with every room labelled; zooming
   in by hand labels all rooms once they are big enough to read. At night the rooms
   are lit from inside.
+- **Renders first, 3D on demand** (`src/levels/PlanStage.tsx`, `Scene3D` in
+  `src/ApartmentCatalog.tsx`): the catalog opens on the Blender renders, with
+  nothing to download or draw: the masterplan (hover a tower's floors, click one)
+  and each floor's furnished plan (click an apartment). Search, the floor list,
+  the details panel, Apply and the rest work on top of them. **Explore in 3D**
+  (or **View inside**) starts the live scene: the model is fetched then, with a
+  progress note, and **Back to plans** leaves it. `?mode=3d` in a link opens 3D
+  directly. A project without renders in `web/levels/` runs in 3D throughout.
+  - **Device check** (`GPU` in `src/viewer/assets.ts`): no WebGL 2 or software
+    drawing → no 3D button, the renders only; phones, few cores, little memory
+    or a slow test draw → the light 3D scene; otherwise the full one.
+    `?q=low|high` forces one.
+  - **Drawn on demand:** the 3D scene draws a frame only when the view changes
+    (`frameloop="demand"`, with `Settle` in `BuildingViewer.tsx` covering
+    textures arriving). Nothing moves by itself: no driving cars, walking
+    people or slow turn, so an idle catalog uses no processor.
+- **Live data from ABB Home** (`src/catalog/abb.ts`, settings `ABB` in
+  `src/config.ts`): the catalog reads the apartments of each building from ABB
+  Home's spin-viewer service (`buildings/<id>/published-spin-viewer`; towers A
+  and B are buildings 13 and 14) and links them to the model's apartments floor
+  by floor: same rooms, nearest area. A linked apartment takes the real number
+  (`A-55`), area, price, status and `propertyId`. In a tower whose data covers
+  most floors, model apartments with no real counterpart are left out. Two
+  equal apartments on a floor are paired in number order, which is an
+  assumption. The service answers only pages on abbhome.az, so the demo goes
+  through a proxy on its own address, `/abb-spin/` (`vite.config.ts`, and
+  `netlify/functions/abb-spin.mjs` when deployed); on abbhome.az set
+  `VITE_ABB_SPIN_API` to the service. `VITE_ABB_SPIN_API=off` turns it off.
+  It refreshes every minute, and wins over the demo back office's values.
+- **Blender renders inside the catalog** (`src/levels/renders.tsx`, images and
+  outlines in `web/levels/`, packed by `blender/package_levels.py`; style in
+  `docs/RENDER_STYLE.md`). Where a render is missing the drawn plans are used.
+  - **Start screen:** the masterplan render.
+  - **Apartment plan** in the details panel and its enlarged view: the furnished
+    render of that apartment type, rooms named and measured (turned for tower C).
+  - **Availability → Floor plan:** one floor of a tower as its furnished render,
+    each apartment outlined in its status colour; pick the floor above it; hover
+    and click as on the grid, with the same filters fading apartments.
+  - `/levels` shows the renders on their own, as a preview of the hand-over package.
 - **The open apartment** (`src/ui/DetailsPanel.tsx`), right:
   - **Head:** tower, floor and type, the number, the status, save (heart) and close.
   - **Price** in a blue band, with arrows to the previous and next apartment on
@@ -298,14 +337,30 @@ now at full height.
   parapet round each of the four roof blocks, two clusters of six
   air-conditioning units on steel frames, and the lift overrun over the lift
   core (from `core_plan`), on each tower. A tower cut open loses its roof plant.
-- **Ambient occlusion and antialiasing** (`src/viewer/PostEffects.tsx`): GTAO at
-  half resolution from the scene's own depth (so cut-away towers cast none),
-  its reach following the viewing distance (4.5 m over the complex, under 1 m in
-  a room), then SMAA. The scene is drawn into a half-float target flagged as an
-  XR target, which keeps three's per-material tone mapping, so the sky dome
-  (deliberately not tone-mapped) is untouched; one pass encodes to sRGB.
-  Off on phones and tablets, and with `?fx=0`. In development `window.__fx`
-  holds the passes for tuning (`__fx.ao.output = 5` shows the AO alone).
+- **Baked daylight, no shadow map** (`src/viewer/baked.ts`, `BakedLight.tsx`;
+  baked by `blender/bake_light.py` into `web/light/`). The sun no longer moves,
+  so its shadows and the sky's soft occlusion are worked out once in Blender
+  (Cycles, a slightly wide sun for soft edges) and every device gets them:
+  - towers, podium and the site's atlas parts: sun and sky visibility in the
+    occlusion-atlas layout of `building.glb` (the same UVs), one channel per
+    tower, as B and C stand among other neighbours than A (`tower_sun.webp`,
+    `tower_sky.webp`; the sky map replaces the model's own AO map);
+  - the ground round the complex (512 m square): a top-down map of sun and
+    sky visibility, so tower, neighbour and tree shadows and the darkening at
+    the feet of buildings lie on streets, paving and lawns (`ground.webp`);
+  - everything else (trees, cars, the neighbours' walls and roofs, roof plant,
+    people): `sun_height.png`, a shadow map baked once, storing for each ground
+    point the height at which the sun ray landing there first meets something;
+    a point below it is in shade (five taps, softer the farther the caster).
+  The shaders scale the sun by the map and the sky light by the occlusion.
+  At night (and during a sun study) the sun maps are off and only the sky
+  occlusion stays; the tower cut open in floor view or the dollhouse is left
+  out of the height map. Inside an apartment the sun reaches only where its ray
+  leaves through one of the room's windows (`roomLight.ts`). Re-run
+  `bake_light.py` after the model or `site.json` changes (about 10 minutes).
+- **Screen-space AO and SMAA** (`src/viewer/PostEffects.tsx`): no longer needed
+  with the baked occlusion, so only on request with `?fx=1` (the canvas's own
+  antialiasing is used otherwise). In development `window.__fx` holds the passes.
 - **Rooms behind the glass** (`addRoomsBehindGlass` in `surfaces.ts`): interior
   mapping. The eye ray goes on into a 3.4 × 3.3 × 4 m room behind each bay and
   picks up its back wall, side walls, wood or pale floor and ceiling, darker
@@ -328,10 +383,10 @@ now at full height.
 - **Sun study at low sun**: a warm band on the horizon, orange towards the sun
   and rose away from it, under a deeper blue; warmer sunlit clouds; and the
   horizon haze (the fog) warms as the sun goes down.
-- **Performance**: AO at half resolution; on phones and tablets no effects, at
-  most 1.5 device pixels per CSS pixel, and the thin parts (slats, railings,
-  frames) cast no shadow. A frame of the complex view is about 230 draw calls
-  and 3.1 M triangles with the shadow map.
+- **Performance**: no shadow map and no post effects by default; on phones and
+  tablets at most 1.25 device pixels per CSS pixel. A frame of the complex view
+  is about 133 draw calls and 1.34 M triangles (it was about 235 and
+  2.85 M with the live shadow map and the generated far city).
 
 ## Sales tools (proof of concept)
 
@@ -394,8 +449,7 @@ import "./catalog-viewer/styles.css";
 
 <div style={{ height: "80vh" }}>
   <ApartmentCatalog
-    dataUrl="https://abbhome.az/catalog/"             // cells.json, apartments.json, site.json, landmarks.json
-    modelUrl="https://abbhome.az/catalog/building.glb"
+    dataUrl="https://abbhome.az/catalog/avant/green/"  // the project's package (tools/package_project.py), unchanged
     apiUrl="https://abbhome.az/api/catalog/"          // GET apartments (live); POST events (optional); null = static
     lang={siteLanguage}                                // "az" | "en" | "ru"
     user={abbUser ? { id: abbUser.id, name: abbUser.name } : null}
@@ -408,7 +462,8 @@ import "./catalog-viewer/styles.css";
 
 | Prop | What it does |
 |---|---|
-| `dataUrl`, `modelUrl` | Where the exported files and the model are. |
+| `dataUrl` | The project's package folder, with a trailing slash. Everything is loaded from it: the model, the data and the shared files. |
+| `modelUrl`, `assetsUrl` | Only to host the model (default `<dataUrl>building.glb`) or the shared files (default `dataUrl`) somewhere else. |
 | `apiUrl` | The live data API (below); `null` for read-only. |
 | `lang` | Sets the language (otherwise the visitor's choice, then the browser's). |
 | `user` | The logged-in ABB Home user (`{ id, name }`), or `null`. Pass it (even as `null`) whenever the site manages login: the mock login is used only when it is left out. |
@@ -464,8 +519,9 @@ The scene is lit by the sun at its true position over a physically based sky,
 which the glass also reflects. Ground, streets, paving and the neighbours' window
 grids use textures drawn in the browser (`src/viewer/textures.ts`), so nothing
 extra is downloaded. Trees, parked cars and street lamps come from `site.json` and
-are drawn as instances (`src/viewer/Dressing.tsx`). Phones and tablets get a
-smaller shadow map, no tree shadows and fewer stars.
+are drawn as instances (`src/viewer/Dressing.tsx`). Phones and tablets get
+simpler trees and fewer stars; the shadows are baked for all (see "Baked
+daylight" above).
 
 Realism details, all generated in the browser:
 - **The building's surfaces** (`src/viewer/surfaces.ts`): stone cladding in
@@ -473,12 +529,17 @@ Realism details, all generated in the browser:
   world position.
 - **Behind the glass**: rooms that are dark by day, with curtains or blinds that
   vary bay by bay. At night some of the rooms light up, dimmer behind curtains.
-- **Shadows** (`useShadowFocus` in `Atmosphere.tsx`): the shadow map follows the
-  orbit target and shrinks as you zoom in, so close-ups and the floor view get
-  sharp shadows.
+- **Shadows**: baked (see "Baked daylight, no shadow map" above).
 - **The surroundings** (`src/viewer/Surroundings.tsx`):
-  - beyond the mapped streets, a hazy city to the horizon on ground that reaches it;
-  - its windows light up at night;
+  - beyond the mapped streets, the far city rendered once in Blender
+    (`blender/render_backdrop.py`, files in `web/backdrop/`): out to 1.45 km
+    plain blocks (one draw, `city.json`) that the camera looks down on, on a
+    ground painted from straight above with its parks, trees, streets and the
+    blocks' shadows (`ground.webp`); past 1.6 km a 360° panorama of the city to
+    the horizon (`skyline.webp`, rendered from 100 m over the complex) on the
+    inside of an open cylinder. The camera is held over the complex, so it is
+    always close to where the panorama was taken and the trick holds;
+  - their windows light up at night (`skyline_night.webp` for the panorama);
   - people on the pavements and the plaza;
   - benches and bins by the street lamps.
 - **Street lamps** have a soft halo at night.
@@ -545,8 +606,31 @@ The camera fits each view into the part of the screen the panels leave free
 (`coveredBy` and `frame` in `src/viewer/BuildingViewer.tsx`); `APARTMENT_RADIUS`
 there sets how much of the building shows around a selected apartment.
 
-The Draco decoder for `building.glb` loads from Google's CDN (drei's default).
-To self-host it, pass a decoder path as the second argument of `useGLTF`.
+### Download sizes
+
+- **The 3D engine is its own chunk.** three.js, react-three-fiber, drei and
+  `src/viewer/*` load only when the scene is shown (`BuildingViewer` behind
+  `React.lazy` in `ApartmentCatalog.tsx`). The interface takes what it needs
+  from the three-free `src/viewer/shared.tsx` (types, camera names, small
+  helpers, `takeSnapshot`) and `src/viewer/shapes.ts` (plan geometry); the old
+  modules re-export them. A device without 3D (`GPU === "none"`, or `?q=none`
+  to try it) never downloads the chunk or any model.
+- **Started early:** on a device that will show 3D, the catalog starts the
+  scene's code and `building.glb` (`prefetchModel` in `src/ui/Loader.tsx`) as it
+  starts on the apartment data. Until the towers are drawn, the masterplan
+  render stands in under the loading note. Trees and cars come after.
+- **Draco everywhere:** every GLB is Draco-compressed and goes through
+  `useGLTF` in `src/viewer/gltf.ts`, with the decoder served from `web/draco/`
+  (three's own, copied from `three/examples/jsm/libs/draco/gltf/`; no CDN) and
+  fetched alongside the model.
+- **WebP textures:** `building.glb`'s ambient-occlusion map and the furniture
+  kit's textures are WebP inside the GLB (EXT_texture_webp); the sky
+  (`web/env/sky.webp`) and the interior surfaces (`web/interior/*.webp`) are
+  WebP files. Each interior map is fetched and uploaded once, however many tile
+  sizes use it. The ground scans stay JPEG (WebP was not smaller for them).
+- Tools: `blender/compress_glb.py` (Draco re-save of a GLB),
+  `blender/glb_webp_textures.py` (textures inside a GLB to WebP, nothing else
+  touched), `blender/to_webp.py` (pictures to WebP).
 
 ## Sun study
 

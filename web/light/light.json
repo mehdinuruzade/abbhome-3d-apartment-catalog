@@ -1,0 +1,23 @@
+{
+ "sun": [
+  0.38597,
+  -0.63505,
+  0.66913
+ ],
+ "ground": {
+  "centre": [
+   48.0,
+   35.0
+  ],
+  "half": 256.0
+ },
+ "height": {
+  "centre": [
+   48.0,
+   35.0
+  ],
+  "half": 320.0,
+  "range": 64.0
+ },
+ "note": "building metres (x east, y north); maps are top-down, image top = north (+y)"
+}

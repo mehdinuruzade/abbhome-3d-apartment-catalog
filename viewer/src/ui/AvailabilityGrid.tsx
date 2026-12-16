@@ -3,6 +3,7 @@ import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import type { Apartment, Status } from "../catalog/types";
 import { formatPriceIn, useT } from "../i18n";
 import { PlanThumb, UnitGrid } from "./Units";
+import { FloorRender, useLevels } from "../levels/renders";
 
 const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 const NARROW = () => typeof matchMedia !== "undefined" && matchMedia("(max-width: 719px)").matches;
@@ -31,6 +32,15 @@ export function AvailabilityGrid({ catalog, matching, selectedId, tower, forInsi
   // Phones show one tower at a time; a desktop shows all three unless one is in focus.
   const [tab, setTab] = useState<string | null>(() => tower ?? (NARROW() ? towers[0] : null));
   const [rooms, setRooms] = useState<number | null>(null);
+  // Two views: the grid of every floor, or one floor as its furnished plan.
+  const levels = useLevels();
+  const [view, setView] = useState<"grid" | "plan">("grid");
+  const planTower = tab ?? selectedId?.split("-")[0] ?? towers[0];
+  const planFloors = useMemo(() => [...new Set(catalog.apartments.filter((a) => a.tower === planTower).map((a) => a.floor))].sort((a, b) => b - a),
+    [catalog, planTower]);
+  const [planFloor, setPlanFloor] = useState<number | null>(() => (selectedId ? catalog.apartmentById.get(selectedId)?.floor ?? null : null));
+  const floorShown = planFloor !== null && planFloors.includes(planFloor) ? planFloor : planFloors[Math.floor(planFloors.length / 2)];
+  const plan = view === "plan" && !!levels;
   const [hovered, setHovered] = useState<Apartment | null>(null);
   const [preview, setPreview] = useState<Apartment | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -50,7 +60,7 @@ export function AvailabilityGrid({ catalog, matching, selectedId, tower, forInsi
 
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <div ref={ref} className="panel availability" role="dialog" aria-modal="true" aria-label={t.modGrid} tabIndex={-1}
+      <div ref={ref} className={plan ? "panel availability plan-view" : "panel availability"} role="dialog" aria-modal="true" aria-label={t.modGrid} tabIndex={-1}
         onClick={(e) => e.stopPropagation()} onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
@@ -66,7 +76,7 @@ export function AvailabilityGrid({ catalog, matching, selectedId, tower, forInsi
         </header>
         <div className="availability-tools">
           <div className="segmented tower-tabs" role="group" aria-label={t.towerLegend}>
-            <button aria-pressed={tab === null} onClick={() => setTab(null)}>
+            <button aria-pressed={tab === null} onClick={() => { setTab(null); setView("grid"); }}>
               <span>{t.allTowers}</span>
               <small>{counts(() => true)}</small>
             </button>
@@ -78,6 +88,12 @@ export function AvailabilityGrid({ catalog, matching, selectedId, tower, forInsi
               </button>
             ))}
           </div>
+          {levels && (
+            <div className="segmented small" role="group" aria-label={t.modGrid}>
+              <button aria-pressed={view === "grid"} onClick={() => setView("grid")}>{t.viewGrid}</button>
+              <button aria-pressed={view === "plan"} onClick={() => { setView("plan"); if (tab === null) setTab(planTower); }}>{t.viewFloorPlan}</button>
+            </div>
+          )}
           <div className="segmented room-chips" role="group" aria-label={t.roomsLegend}>
             <button aria-pressed={rooms === null} onClick={() => setRooms(null)}>{t.any}</button>
             {roomCounts.map((n) => (
@@ -90,8 +106,16 @@ export function AvailabilityGrid({ catalog, matching, selectedId, tower, forInsi
             ))}
           </ul>
         </div>
-        <UnitGrid apartments={catalog.apartments} towers={tab ? [tab] : undefined} onCell={onCell} onHover={TOUCH ? undefined : setHovered}
-          picked={(a) => a.id === (preview?.id ?? selectedId)} dimmed={left} />
+        {plan ? (
+          <div className="floor-view">
+            <div className="floor-chips" role="group" aria-label={t.floorLegend}>
+              {planFloors.map((n) => <button key={n} aria-pressed={n === floorShown} onClick={() => setPlanFloor(n)}>{n}</button>)}
+            </div>
+            <FloorRender levels={levels!} catalog={catalog} tower={planTower} floor={floorShown} onCell={onCell}
+              onHover={TOUCH ? undefined : setHovered} picked={(a) => a.id === (preview?.id ?? selectedId)} dimmed={left} />
+          </div>
+        ) : <UnitGrid apartments={catalog.apartments} towers={tab ? [tab] : undefined} onCell={onCell} onHover={TOUCH ? undefined : setHovered}
+          picked={(a) => a.id === (preview?.id ?? selectedId)} dimmed={left} />}
         <footer className="grid-info" aria-live="polite">
           {shown ? (
             <>

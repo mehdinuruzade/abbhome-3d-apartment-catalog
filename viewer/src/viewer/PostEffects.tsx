@@ -27,7 +27,9 @@ const ENCODE = new ShaderMaterial({
 
 const AO_SCALE = 0.5;    // AO is soft: half resolution is plenty, and a quarter of the cost
 
-export function PostEffects() {
+/** `ao`: false inside an apartment (dollhouse, walk), where half-resolution
+ *  AO from depth rings every near edge with a light halo; antialiasing stays. */
+export function PostEffects({ ao: withAo = true }: { ao?: boolean }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const camera = useThree((s) => s.camera);
@@ -83,8 +85,8 @@ export function PostEffects() {
     (ao as unknown as { gtaoMaterial: ShaderMaterial }).gtaoMaterial.uniforms.radius.value = reach;
     gl.setRenderTarget(scene3d);
     gl.render(scene, camera);
-    ao.render(gl, shaded, scene3d, 0, false);
-    ENCODE.uniforms.tDiffuse.value = shaded.texture;
+    if (withAo) ao.render(gl, shaded, scene3d, 0, false);
+    ENCODE.uniforms.tDiffuse.value = withAo ? shaded.texture : scene3d.texture;
     gl.setRenderTarget(encoded);
     quad.render(gl);
     smaa.render(gl, null as unknown as WebGLRenderTarget, encoded, 0, false);

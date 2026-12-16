@@ -15,3 +15,11 @@ __pycache__/
 *.log
 .env
 .env.*
+
+# Source assets (large; fetched from Poly Haven, see assets/polyhaven/CREDITS.md) and built hand-over packages
+assets/polyhaven/*/
+package/
+
+# What developers send (plans, price lists): kept on this computer only
+projects/*/*/inputs/*
+!projects/*/*/inputs/README.md

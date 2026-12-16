@@ -6,37 +6,41 @@ import { useFavourites } from "./catalog/favourites";
 import { isFiltering, matches, openFilters, type Filters } from "./catalog/filters";
 import type { Apartment } from "./catalog/types";
 import { roomName, setLang, useLang, useT, type Lang } from "./i18n";
-import { clock, localNow, sunDay } from "./sun/solar";
-import { SUN_STUDY } from "./sun/study";
 import {
-  BuildingViewer, CAMERA_PRESETS, type CameraCommands, type CameraPreset, type Hover, type PickKind, type PointerInfo,
-} from "./viewer/BuildingViewer";
+  balconyOf, CAMERA_PRESETS, takeSnapshot, type CameraCommands, type CameraPreset, type Finish, type Hover, type InsideMode,
+  type PickKind, type PointerInfo,
+} from "./viewer/shared";
+import type { BuildingViewerProps } from "./viewer/BuildingViewer";
 import { Breadcrumb } from "./ui/Breadcrumb";
 import { CameraBar } from "./ui/CameraBar";
 import { ComparePanel } from "./ui/ComparePanel";
 import { DetailsPanel, floorNeighbours, sameLayoutOn } from "./ui/DetailsPanel";
 import { FilterPanel } from "./ui/FilterPanel";
 import { FloorPicker } from "./ui/FloorPicker";
-import { LoadingScreen, useModelDownload } from "./ui/Loader";
-import { SunStudyPanel } from "./ui/SunStudyPanel";
+import { prefetchModel, useModelDownload } from "./ui/Loader";
 import { InsideControls, MiniPlan } from "./ui/InsidePanel";
 import { Tooltip } from "./ui/Tooltip";
 import { AvailabilityGrid } from "./ui/AvailabilityGrid";
 import { ModuleBar, type Module } from "./ui/ModuleBar";
 import { LocationMap } from "./ui/LocationMap";
 import { ApplyFlow, mockUser, type CatalogUser, type PurchaseRoute } from "./ui/ApplyFlow";
-import { takeSnapshot } from "./viewer/Snapshot";
-import type { Finish } from "./viewer/Interiors";
-import { balconyOf, type InsideMode } from "./viewer/Inside";
 import { useUrlParam } from "./useUrlParam";
 import { SHOT_KEY } from "./ui/brochureKey";
-// A stand-in for the start screen: a frame from the 3D model. A real marketing render should replace it.
-import poster from "./assets/poster.jpg";
+import { masterplanImage, useLevels } from "./levels/renders";
+import { PlanStage } from "./levels/PlanStage";
+import { Boundary } from "./ui/Boundary";
+import { GPU } from "./viewer/assets";
+import { setAssetBase } from "./assetBase";
 
 export interface ApartmentCatalogProps {
   /** Folder holding cells.json and apartments.json, with a trailing slash. */
   dataUrl?: string;
+  /** The model. Default: building.glb in `dataUrl`. */
   modelUrl?: string;
+  /** Folder holding the rest of the package (trees, cars, furniture, sky,
+   *  light, backdrop, plan renders, decoder). Default: `dataUrl`, so a whole
+   *  package served from one address needs `dataUrl` alone. */
+  assetsUrl?: string;
   /** The live data API, with a trailing slash: GET <apiUrl>apartments gives
    *  statuses and prices, POST <apiUrl>events takes analytics. null: read-only
    *  from apartments.json. */
@@ -61,6 +65,10 @@ export interface ApartmentCatalogProps {
 export type { CatalogUser, PurchaseRoute };
 
 const Brochure = lazy(() => import("./ui/Brochure"));
+// The live 3D scene (three.js, react-three-fiber, drei and src/viewer/*) is its
+// own chunk, fetched only when the visitor opens 3D, while the model downloads.
+const loadScene = () => import("./viewer/BuildingViewer");
+const BuildingViewer = lazy(() => loadScene().then((m) => ({ default: m.BuildingViewer })));
 
 /** The interactive catalog: drop this into a page that gives it a size. A
  *  loading screen covers it until the model is in the scene. With
@@ -90,38 +98,59 @@ function useCatalog(dataUrl: string, apiUrl: string | null) {
   return { catalog, error };
 }
 
-function BrochurePage({ dataUrl = "/", apiUrl = API_URL, id }: ApartmentCatalogProps & { id: string }) {
+function BrochurePage({ dataUrl = "/", assetsUrl = dataUrl, apiUrl = API_URL, id }: ApartmentCatalogProps & { id: string }) {
+  setAssetBase(assetsUrl);
   const { catalog, error } = useCatalog(dataUrl, apiUrl);
   if (error) return <div className="catalog-status">{error}</div>;
   return catalog && <Suspense fallback={null}><Brochure catalog={catalog} id={id} /></Suspense>;
 }
 
-function CatalogLoader({ dataUrl = "/", modelUrl = "/building.glb", apiUrl = API_URL, enquiryUrl = ENQUIRY_URL, ...host }:
-  ApartmentCatalogProps) {
+function CatalogLoader({ dataUrl = "/", modelUrl = `${dataUrl}building.glb`, assetsUrl = dataUrl, apiUrl = API_URL,
+  enquiryUrl = ENQUIRY_URL, ...host }: ApartmentCatalogProps) {
+  // Before the first fetch of anything from the package, this render included.
+  setAssetBase(assetsUrl);
   const { catalog, error } = useCatalog(dataUrl, apiUrl);
-  const [ready, setReady] = useState(false);
-  const model = useModelDownload(modelUrl);
-  const onReady = useCallback(() => setReady(true), []);
-  const stage = !catalog ? "data" : !model.url ? "model" : "preparing";
+  const t = useT();
+  // A device that will show 3D starts on the scene's code and the model at
+  // once, alongside the apartment data, rather than after it.
+  useEffect(() => {
+    if (GPU === "none") return;
+    void loadScene();
+    prefetchModel(modelUrl);
+  }, [modelUrl]);
   return (
     <div className="catalog-root">
-      {catalog && model.url && (
-        <CatalogView catalog={catalog} modelUrl={model.url} host={host} onReady={onReady}
+      {catalog ? (
+        <CatalogView catalog={catalog} modelUrl={modelUrl} host={host}
           api={catalog.live ? apiUrl : null} enquiryUrl={enquiryUrl ?? (catalog.live && apiUrl ? `${apiUrl}leads` : null)} />
-      )}
-      <LoadingScreen stage={stage} progress={stage === "data" ? null : model.progress} done={ready} error={error} poster={poster} />
+      ) : <div className="catalog-status">{error ? t.loadError(error) : `${t.loadingData}…`}</div>}
     </div>
   );
 }
 
-/** `?study=2026-06-21T10:30` (or just the date): the sun study's date and time. */
-function parseStudy(value: string | null) {
-  const m = value && /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(value);
-  if (!m) return null;
-  return { date: m[1], minutes: m[2] ? +m[2] * 60 + +m[3] : null };
+/** The live 3D scene, fetched and started only when the visitor asks for it:
+ *  the model downloads with a progress note over the stage. */
+function Scene3D({ modelUrl, poster, ...props }: Omit<BuildingViewerProps, "onReady"> & { poster?: string | null }) {
+  const t = useT();
+  const model = useModelDownload(modelUrl);
+  useEffect(() => void loadScene(), []);     // the scene's code downloads alongside the model
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
+  const pct = model.progress === null ? null : Math.round(model.progress * 100);
+  return (
+    <>
+      {model.url && <Suspense fallback={null}><BuildingViewer {...props} modelUrl={model.url} onReady={onReady} /></Suspense>}
+      {!ready && (
+        <div className={poster ? "scene-loading with-poster" : "scene-loading"} role="status">
+          {poster && <img className="scene-poster" src={poster} alt="" />}
+          <span>{model.url ? t.preparing : t.loadingModel}{pct !== null && !model.url ? ` ${pct}%` : ""}</span>
+          <div className={pct === null || model.url ? "loading-bar busy" : "loading-bar"}><i style={{ width: `${model.url ? 100 : pct ?? 100}%` }} /></div>
+        </div>
+      )}
+    </>
+  );
 }
 
-const REDUCED_MOTION = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches;
 const TOUCH_HINT_KEY = "catalog-touch-hint";
 
@@ -147,8 +176,8 @@ function tellHost(type: "enquire" | "open", apt: Apartment) {
 
 type HostProps = Pick<ApartmentCatalogProps, "user" | "onLoginRequired" | "onEnquire" | "onApartmentChange">;
 
-function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
-  catalog: Catalog; modelUrl: string; host: HostProps; onReady: () => void; api: string | null; enquiryUrl: string | null;
+function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
+  catalog: Catalog; modelUrl: string; host: HostProps; api: string | null; enquiryUrl: string | null;
 }) {
   const { onEnquire, onLoginRequired, onApartmentChange } = host;
   const t = useT();
@@ -158,7 +187,7 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
   // status or price depends on.
   const [sales, setSales] = useState(0);
   useEffect(() => {
-    if (!api) return;
+    if (!api && !catalog.abb) return;
     const refresh = () => {
       if (document.visibilityState === "visible") refreshSales(catalog, api).then((changed) => changed && setSales((n) => n + 1));
     };
@@ -189,37 +218,13 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
   const [towerParam, setTowerParam] = useUrlParam("tower");
   const [timeParam, setTimeParam] = useUrlParam("time");
   const [viewParam, setViewParam] = useUrlParam("view");
-  const [studyParam, setStudyParam] = useUrlParam("study");
   const [comparing, setComparing] = useState(false);
   const [insideParam, setInsideParam] = useUrlParam("inside");
   const [finishParam, setFinishParam] = useUrlParam("finish");
 
-  // The sun study: its date and time (null when off, kept in the address bar),
-  // whether its sun has set, and whether to tint sunlit sides.
-  const study = useMemo(() => parseStudy(studyParam), [studyParam]);
-  const studyStart = useRef(study?.minutes ?? null);
-  const studyDate = study?.date ?? null;
-  const [studyNight, setStudyNight] = useState(false);
-  const [highlight, setHighlight] = useState(true);
-  const studying = studyDate !== null;
-  const setStudyDate = useCallback((date: string | null) => {
-    setStudyParam(date === null ? null : studyStart.current === null ? date : `${date}T${clock(studyStart.current)}`);
-  }, [setStudyParam]);
-  const onStudyMinutes = useCallback((m: number) => {
-    studyStart.current = m;
-    if (studyDate) setStudyParam(`${studyDate}T${clock(m)}`);
-  }, [studyDate, setStudyParam]);
-  const time = studying ? (studyNight ? "night" : "day") : timeParam === "night" ? "night" : "day";
-  const today = useMemo(() => localNow().date, []);
-  const sunDate = studyDate ?? today;
-  const [lat, lon] = catalog.site.pin;
-  const day = useMemo(() => sunDay(sunDate, lat, lon), [sunDate, lat, lon]);
-  const sun = useMemo(() => ({ day, date: sunDate }), [day, sunDate]);
-  const sunStudy = useMemo(() => (studying ? { day, highlight } : null), [studying, day, highlight]);
-  useEffect(() => {
-    SUN_STUDY.on = studying;
-    if (!studying) setStudyNight(false);
-  }, [studying]);
+  // Day or night. (The sun study is gone: the developer doesn't publish which
+  // apartments get how much sun.)
+  const time = timeParam === "night" ? "night" : "day";
 
   const open = useMemo(() => openFilters(catalog.apartments), [catalog]);
   const [filters, setFilters] = useState<Filters>(open);
@@ -232,6 +237,12 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
       : insideParam === "balcony" ? (balconyOf(selected) >= 0 ? "balcony" : "dollhouse")
         : /^\d+$/.test(insideParam) && +insideParam < selected.rooms.length ? +insideParam : null;
   const finish: Finish = finishParam === "dark" ? "dark" : "light";
+  // The catalog is the live, interactive 3D scene. Only a device that cannot
+  // draw 3D at all (no WebGL 2, or software drawing) falls back to the renders
+  // with outlines, so those visitors can still choose an apartment.
+  const levels = useLevels();
+  const can3d = GPU !== "none";
+  const three = can3d || levels === null;
   const setInside = useCallback((m: InsideMode | null) => {
     setInsideParam(m === null ? null : String(m));
     setHover(null);
@@ -282,7 +293,7 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
     // click), then hand it a picture of the current view and the address.
     const tab = window.open("", "_blank");
     track("brochure_opened", apt.id);
-    takeSnapshot().then((url) => {
+    (three ? takeSnapshot() : Promise.resolve(null)).then((url) => {
       try { localStorage.setItem(SHOT_KEY, JSON.stringify({ id: apt.id, url })); } catch { /* too big or blocked */ }
       const u = new URL(location.href);
       for (const k of ["inside", "view", "study"]) u.searchParams.delete(k);
@@ -291,7 +302,7 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
       if (tab) tab.location.href = u.toString();
       else location.href = u.toString();
     });
-  }, [lang]);
+  }, [lang, three]);
   const changeFilters = useCallback((f: Filters) => {
     setFilters(f);
     trackFilters((Object.keys(f) as (keyof Filters)[]).filter((k) => f[k] !== open[k]).join(","));
@@ -412,7 +423,7 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
   const onUserMove = useCallback(() => setViewParam(null), [setViewParam]);
   const camera: CameraCommands = useMemo(() => ({
     preset, reset, north, needle, onUserMove, marker,
-    autoRotate: !interacted && !REDUCED_MOTION && tower === null && !selected && !preset && !locating,
+    autoRotate: false,          // nothing moves by itself: the scene is drawn only when the view changes
   }), [preset, reset, north, onUserMove, interacted, tower, selected, locating]);
 
   // ---- the keyboard: Escape steps back; arrows step floors and apartments.
@@ -484,19 +495,16 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
   }, [selected, setInside]);
   // ---- the module menu
   const leaveLocation = () => setLocating(false);
-  const activeModule: Module = grid === "inside" ? "inside" : grid ? "grid" : locating ? "location" : studying ? "sun" : inside !== null ? "inside" : "building";
+  const activeModule: Module = grid === "inside" ? "inside" : grid ? "grid" : locating ? "location" : inside !== null ? "inside" : "building";
   const onModule = (m: Module) => {
     setGrid(null);
     if (m !== "location") leaveLocation();
-    if (m !== "sun" && studying) setStudyDate(null);
     if (m === "building") {
       focusTower(null);
       setViewParam(null);
       setReset((n) => n + 1);
     } else if (m === "grid") {
       setGrid("browse");
-    } else if (m === "sun") {
-      if (!studying) setStudyDate(today);
     } else if (m === "inside") {
       // Into the open apartment; without one, the grid to choose it from.
       if (selected && selected.rooms.length) setInside(inside ?? "dollhouse");
@@ -516,14 +524,36 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
   const matchingIds = useMemo(() => (filtering ? new Set(matching.map((a) => a.id)) : null), [filtering, matching]);
 
   return (
-    <div className={["catalog", studying && "sun-on", selected && inside === null && "details-open", inside !== null && "inside-on", locating && "locating"]
+    <div className={["catalog", three && "three-on", selected && inside === null && "details-open", inside !== null && "inside-on", locating && "locating"]
       .filter(Boolean).join(" ")}>
-      <BuildingViewer
-        catalog={catalog} modelUrl={modelUrl} hover={sceneHover} selected={selected}
-        highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
-        sunStudy={sunStudy} onTower={focusTower} camera={camera} onReady={onReady}
-        inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
-      />
+      {three ? (
+        // If the 3D scene fails (a file that did not arrive), try again, then offer the plans instead of a blank page.
+        <Boundary retries={1} fallback={(retry) => (
+          <>
+            {levels && (
+              <PlanStage catalog={catalog} levels={levels} tower={tower} floor={floor} selected={selected} hover={sceneHover}
+                highlighted={highlighted} onHover={onHover} onTower={(id) => { closeTip(); focusTower(id); }}
+                onFloor={(n, id) => { closeTip(); showFloor(n, id); }} onApartment={(apt) => { closeTip(); select(apt); }} />
+            )}
+            <div className="panel scene-failed" role="alert">
+              <span>{t.sceneFailed}</span>
+              <button className="primary" onClick={retry}>{t.tryAgain}</button>
+            </div>
+          </>
+        )}>
+        <Scene3D
+          catalog={catalog} modelUrl={modelUrl} hover={sceneHover} selected={selected}
+          highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
+          sunStudy={null} onTower={focusTower} camera={camera}
+          inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
+          poster={levels && inside === null ? masterplanImage() : null}
+        />
+        </Boundary>
+      ) : levels ? (
+        <PlanStage catalog={catalog} levels={levels} tower={tower} floor={floor} selected={selected} hover={sceneHover}
+          highlighted={highlighted} onHover={onHover} onTower={(id) => { closeTip(); focusTower(id); }}
+          onFloor={(n, id) => { closeTip(); showFloor(n, id); }} onApartment={(apt) => { closeTip(); select(apt); }} />
+      ) : null}
       <Breadcrumb
         tower={tower} floor={floor} selected={selected} onBack={back} legend={highlighted !== null && inside === null}
         inside={insideLabel} onApartment={() => setInside(null)}
@@ -534,36 +564,29 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
         catalog={catalog} apartments={catalog.apartments} matching={matching} filters={filters} open={open} onChange={changeFilters}
         showStatus={showStatus} onShowStatus={setShowStatus} saved={saved} onCompare={() => setComparing(true)}
         onHoverApartment={setListHover} onSelect={select} selectedId={selected?.id ?? null}
-        fold={inside !== null || studying || (!!selected && innerWidth <= 1180)}
+        fold={inside !== null || (!!selected && innerWidth <= 1180)}
       />
       <FloorPicker
         catalog={catalog} tower={tower} onTower={focusTower} floor={floor} onChange={pickFloor}
         openFloor={selected && selected.tower === tower ? selected.floor : null}
         counted={counted} countText={filtering ? t.matching : t.available} onPreview={previewStrip}
       />
-      <CameraBar preset={preset} onPreset={(p) => setViewParam(p)} floorView={floor !== null}
-        night={time === "night"} onNight={(on) => { setStudyDate(null); setTimeParam(on ? "night" : null); }}
+      {three && <CameraBar preset={preset} onPreset={(p) => setViewParam(p)} floorView={floor !== null}
+        night={time === "night"} onNight={(on) => setTimeParam(on ? "night" : null)}
         onReset={() => { setViewParam(null); setReset((n) => n + 1); }} onNorth={() => setNorth((n) => n + 1)} needle={needle}>
         {inside !== null && selected ? (
           <InsideControls apt={selected} mode={inside} onMode={setInside} finish={finish}
             onFinish={(f) => setFinishParam(f === "dark" ? "dark" : null)} onLeave={() => setInside(null)} />
         ) : null}
-      </CameraBar>
+      </CameraBar>}
       {inside !== null && selected && (
         <MiniPlan catalog={catalog} apt={selected} mode={inside} finish={finish} onRoom={onInsideRoom} marker={marker} />
       )}
       {selected && inside === null && (
         <DetailsPanel
           catalog={catalog} apt={selected} inFloorView={floor === selected.floor && tower === selected.tower}
-          onClose={() => setSelectedId(null)} onShowFloor={showFloor} onEnquire={enquire} sun={sun} onSelect={select}
+          onClose={() => setSelectedId(null)} onShowFloor={showFloor} onEnquire={enquire} onSelect={select}
           onInside={setInside} onBrochure={openBrochure}
-        />
-      )}
-      {studying && (
-        <SunStudyPanel
-          catalog={catalog} day={day} date={sunDate} onDate={setStudyDate} onNight={setStudyNight}
-          highlight={highlight} onHighlight={setHighlight} onClose={() => setStudyDate(null)}
-          startAt={studyStart.current} onMinutes={onStudyMinutes}
         />
       )}
       {applying && (
@@ -572,11 +595,11 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
           onSubmit={(route, who) => submitApplication(applying, route, who)} onClose={() => setApplying(null)} />
       )}
       {comparing && (
-        <ComparePanel catalog={catalog} apartments={saved} sun={sun} onClose={() => setComparing(false)}
+        <ComparePanel catalog={catalog} apartments={saved} onClose={() => setComparing(false)}
           onSelect={(a) => { setComparing(false); select(a); }} />
       )}
       {hover && pointer && !listHover && (
-        <Tooltip catalog={catalog} day={day} hover={hover} x={pointer.x} y={pointer.y} available={availableIn(hover)} pinned={pinned}
+        <Tooltip catalog={catalog} hover={hover} x={pointer.x} y={pointer.y} available={availableIn(hover)} pinned={pinned}
           onOpen={() => { closeTip(); openTarget(hover, "click"); }}
           onOpenFloor={() => { closeTip(); if (hover.floor !== null) showFloor(hover.floor, hover.tower); }} />
       )}
@@ -587,8 +610,8 @@ function CatalogView({ catalog, modelUrl, host, onReady, api, enquiryUrl }: {
           tower={selected?.tower ?? tower}
           onOpen={openFromGrid} onClose={() => setGrid(null)} />
       )}
-      {hint && !studying && !TOUCH && !locating && <p className="hint">{hint}</p>}
-      {touchHint && (
+      {three && hint && !TOUCH && !locating && <p className="hint">{hint}</p>}
+      {three && touchHint && (
         <div className="panel touch-hint" role="note">
           <p>{t.touchHint}</p>
           <button onClick={dismissTouchHint}>{t.gotIt}</button>

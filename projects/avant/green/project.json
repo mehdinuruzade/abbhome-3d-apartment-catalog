@@ -1,0 +1,15 @@
+{
+  "developer": "Avant",
+  "project": "Green",
+  "slug": "green-by-avant",
+  "name": "Green by Avant",
+  "address": "Ruhulla Axundov küçəsi 16, Bakı",
+  "abb": {
+    "project_id": 3,
+    "api": "https://api-test.abbhome.az/api/v1/abb-home-spin-viewer-bff/",
+    "buildings": {
+      "A": 13,
+      "B": 14
+    }
+  }
+}

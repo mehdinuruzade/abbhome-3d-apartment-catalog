@@ -3,7 +3,7 @@ import type { Catalog } from "../catalog/catalog";
 import { geoOf, type LatLon } from "../catalog/geo";
 import { MAP_ATTRIBUTION, MAP_ATTRIBUTION_URL, MAP_TILES } from "../config";
 import { useLang, useT } from "../i18n";
-import { LANDMARK_COLOUR, LANDMARK_ICON } from "../viewer/Landmarks";
+import { LANDMARK_COLOUR, LANDMARK_ICON } from "../viewer/shared";
 
 // The Location module: a plain 2D map of the area from map tiles (OpenStreetMap
 // by default, MAP_TILES in config.ts), written by hand rather than with a map

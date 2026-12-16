@@ -1,0 +1,161 @@
+{
+ "image": "location.png",
+ "width": 2048,
+ "height": 2048,
+ "note": "Positions are in image pixels, x right, y down.",
+ "project": {
+  "outline": [
+   [
+    752.3,
+    1007.0
+   ],
+   [
+    1063.3,
+    835.7
+   ],
+   [
+    1165.3,
+    902.7
+   ],
+   [
+    1268.2,
+    999.9
+   ],
+   [
+    937.6,
+    1181.9
+   ],
+   [
+    834.6,
+    1084.7
+   ]
+  ],
+  "towers": [
+   {
+    "id": "A",
+    "outline": [
+     [
+      975.9,
+      808.0
+     ],
+     [
+      1063.8,
+      759.7
+     ],
+     [
+      1116.2,
+      809.2
+     ],
+     [
+      1116.2,
+      921.0
+     ],
+     [
+      1028.4,
+      969.4
+     ],
+     [
+      975.9,
+      919.8
+     ]
+    ]
+   },
+   {
+    "id": "B",
+    "outline": [
+     [
+      808.1,
+      900.4
+     ],
+     [
+      895.9,
+      852.1
+     ],
+     [
+      948.4,
+      901.6
+     ],
+     [
+      948.4,
+      1013.4
+     ],
+     [
+      860.5,
+      1061.8
+     ],
+     [
+      808.1,
+      1012.3
+     ]
+    ]
+   },
+   {
+    "id": "C",
+    "outline": [
+     [
+      1069.1,
+      896.0
+     ],
+     [
+      1157.0,
+      847.7
+     ],
+     [
+      1209.5,
+      897.2
+     ],
+     [
+      1209.5,
+      1009.0
+     ],
+     [
+      1121.6,
+      1057.4
+     ],
+     [
+      1069.1,
+      1007.9
+     ]
+    ]
+   }
+  ]
+ },
+ "landmarks": [
+  {
+   "label": "School No. 94",
+   "label_az": "94 sayl\u0131 orta m\u0259kt\u0259b",
+   "kind": "school",
+   "at": [
+    986.8,
+    1278.4
+   ]
+  },
+  {
+   "label": "Kindergarten No. 192",
+   "label_az": "192 sayl\u0131 u\u015faq ba\u011f\u00e7as\u0131",
+   "kind": "kindergarten",
+   "at": [
+    1227.5,
+    1098.9
+   ]
+  },
+  {
+   "label": "Ayg\u00fcn Mall",
+   "label_az": "Ayg\u00fcn Mall",
+   "kind": "mall",
+   "at": [
+    207.7,
+    1942.5
+   ]
+  },
+  {
+   "label": "Sabunchu District Executive Authority",
+   "label_az": "Sabun\u00e7u Rayon \u0130cra Hakimiyy\u0259ti",
+   "kind": "government",
+   "at": [
+    712.5,
+    2242.6
+   ]
+  }
+ ]
+}

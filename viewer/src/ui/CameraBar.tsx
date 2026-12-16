@@ -1,6 +1,6 @@
 import { useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../i18n";
-import { CAMERA_PRESETS, type CameraPreset } from "../viewer/BuildingViewer";
+import { CAMERA_PRESETS, type CameraPreset } from "../viewer/shared";
 
 interface Props {
   preset: CameraPreset | null;

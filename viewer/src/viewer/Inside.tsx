@@ -1,17 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo } from "react";
 import { ContactShadows, Html, Line } from "@react-three/drei";
-import type { ThreeEvent } from "@react-three/fiber";
-import { Color, type InstancedMesh } from "three";
-import { cellsOf, ROOM_FILL, roomAnchor, type Catalog } from "../catalog/catalog";
+import { useThree, type ThreeEvent } from "@react-three/fiber";
+import { PMREMGenerator, type Texture, type WebGLRenderer } from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { cellsOf, roomAnchor, type Catalog } from "../catalog/catalog";
 import { interiorOf, itemRect, type Rect } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
 import { roomName, useT } from "../i18n";
 import { toWorld } from "./coords";
-import { outlineRects, placeBoxes } from "./geometry";
-import {
-  DARK_FLOORS, FINISH_CODE, floorTileMaterial, HEAD, Instances, partsOf, Rounded, SOFT, wallBoxes,
-  type Box, type Finish, type Mat,
-} from "./Interiors";
+import { outlineRects } from "./geometry";
+import { balconyOf, type Finish, type InsideMode } from "./shared";
+import { buildInterior, FLOOR_MATS, ROOM_H, type BuiltInterior } from "./interiorBuild";
+import { makeInteriorMaterials, SEE_THROUGH, type IMat } from "./interiorMaterials";
+import { FurnitureKit, KIT_URL } from "./FurnitureKit";
+import { useGLTF } from "./gltf";
+import { Boundary } from "../ui/Boundary";
+import { MAX_LAMPS, MAX_RECTS, MAX_ROOMS, MAX_WINDOWS, ROOM_UNIFORMS } from "./roomLight";
 
 // The selected apartment on its own, at full height and at its real floor
 // level: a dollhouse seen from above with the tower cut away at its floor, or
@@ -20,9 +24,9 @@ import {
 // by BUILDING_ROTATION.
 
 /** Dollhouse, the balcony, or a room (its index in apt.rooms) to stand in. */
-export type InsideMode = "dollhouse" | "balcony" | number;
+export type { InsideMode };
 
-export const ROOM_H = 2.75;     // floor to ceiling
+export { ROOM_H };     // floor to ceiling, 2.75 m
 export const EYE = 1.6;
 
 /** The apartment's floor surface, building z: just over the floor's base. */
@@ -36,7 +40,7 @@ export function aptBounds(catalog: Catalog, apt: Apartment): Rect {
     Math.max(...rects.map((r) => r[2])), Math.max(...rects.map((r) => r[3]))];
 }
 
-export const balconyOf = (apt: Apartment) => apt.rooms.findIndex((r) => r.kind === "balcony");
+export { balconyOf };
 
 const mainRect = (rects: Rect[]) => rects.reduce((a, b) => ((b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) ? b : a));
 const contains = (r: Rect, x: number, y: number, pad = 0) => x > r[0] - pad && x < r[2] + pad && y > r[1] - pad && y < r[3] + pad;
@@ -83,7 +87,7 @@ export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [n
     const raw = unit(mx - ax, my - ay);
     const dir: [number, number] = Math.abs(raw[0]) > Math.abs(raw[1]) ? [Math.sign(raw[0]), 0] : [0, Math.sign(raw[1])];
     const back = room.kind === "balcony" ? 0.35 : Math.min(1.4, 0.45 * Math.hypot(mx - ax, my - ay) + 0.5);
-    return { eye: clamp([ax - dir[0] * back, ay - dir[1] * back]), dir };
+    return { eye: clear(catalog, apt, R, clamp([ax - dir[0] * back, ay - dir[1] * back])), dir };
   }
   // No window: stand at the end of the room nearest its door and look down its length.
   const alongX = R[2] - R[0] >= R[3] - R[1];
@@ -93,7 +97,25 @@ export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [n
     .sort((p, q) => Math.hypot(p.mid[0] - cx, p.mid[1] - cy) - Math.hypot(q.mid[0] - cx, q.mid[1] - cy))[0];
   const near = door ? Math.hypot(ends[0][0] - door.mid[0], ends[0][1] - door.mid[1]) < Math.hypot(ends[1][0] - door.mid[0], ends[1][1] - door.mid[1]) : true;
   const [from, to] = near ? ends : [ends[1], ends[0]];
-  return { eye: from, dir: unit(to[0] - from[0], to[1] - from[1]) };
+  return { eye: clear(catalog, apt, R, from), dir: unit(to[0] - from[0], to[1] - from[1]) };
+}
+
+/** The nearest spot to `p` in R that isn't in (or within 0.3 m of) a piece of
+ *  furniture taller than a rug, so the camera never stands inside a wardrobe. */
+function clear(catalog: Catalog, apt: Apartment, R: Rect, p: [number, number]): [number, number] {
+  const solid = interiorOf(catalog, apt).items.filter((it) => it.kind !== "rug").map((it) => itemRect(it));
+  const free = ([x, y]: [number, number]) => x > R[0] + 0.3 && x < R[2] - 0.3 && y > R[1] + 0.3 && y < R[3] - 0.3 &&
+    !solid.some((r) => x > r[0] - 0.3 && x < r[2] + 0.3 && y > r[1] - 0.3 && y < r[3] + 0.3);
+  if (free(p)) return p;
+  for (let ring = 1; ring <= 12; ring++) {
+    const d = ring * 0.12;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const q: [number, number] = [p[0] + Math.cos(a) * d, p[1] + Math.sin(a) * d];
+      if (free(q)) return q;
+    }
+  }
+  return p;
 }
 
 interface Props {
@@ -106,89 +128,44 @@ interface Props {
   onRoom: (room: number) => void;
 }
 
-/** The apartment's interior at full height, with its floors in their
- *  finishes, lamps, curtains and pictures; a ceiling when stood in, labels on
- *  the floors in the dollhouse, and doorway markers to the next rooms. */
+/** The apartment's interior at full height (interiorBuild.ts) in its finish
+ *  (interiorMaterials.ts), lit by its windows and lamps (roomLight.ts); a
+ *  ceiling when stood in, labels on the floors in the dollhouse, and doorway
+ *  markers to the next rooms. */
 export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: Props) {
   const t = useT();
   const top = floorTop(catalog, apt);
   const walk = mode !== "dollhouse";
   const here = typeof mode === "number" ? mode : mode === "balcony" ? balconyOf(apt) : -1;
 
-  const groups = useMemo(() => {
-    const out = new Map<Mat, Box[]>();
-    const add = (mat: Mat, [x0, y0, z0, x1, y1, z1]: Box) => {
-      if (!out.has(mat)) out.set(mat, []);
-      out.get(mat)!.push([x0, y0, top + z0, x1, y1, top + z1]);
-    };
-    const { walls, doors, items } = interiorOf(catalog, apt);
-    for (const w of walls) wallBoxes(w, add, ROOM_H);
-    // Door leaves (open, 2.05 m high), frames and the wall over each opening.
-    for (const { a, b, hinge: [hx, hy], swing: [sx, sy], width } of doors) {
-      const [tx, ty] = [hx + sx * width, hy + sy * width];
-      add("door", sx !== 0
-        ? [Math.min(hx, tx), hy - 0.02, 0, Math.max(hx, tx), hy + 0.02, 2.05]
-        : [hx - 0.02, Math.min(hy, ty), 0, hx + 0.02, Math.max(hy, ty), 2.05]);
-      const horizontal = Math.abs(a[1] - b[1]) < 1e-3;
-      const [lo, hi] = horizontal ? [Math.min(a[0], b[0]), Math.max(a[0], b[0])] : [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
-      const across = (u0: number, u1: number, depth: number, z0: number, z1: number): Box => horizontal
-        ? [u0, a[1] - depth / 2, z0, u1, a[1] + depth / 2, z1]
-        : [a[0] - depth / 2, u0, z0, a[0] + depth / 2, u1, z1];
-      add("wall", across(lo, hi, 0.1, 2.1, ROOM_H));
-      add("skirting", across(lo - 0.05, lo, 0.14, 0, 2.1));
-      add("skirting", across(hi, hi + 0.05, 0.14, 0, 2.1));
-      add("skirting", across(lo - 0.05, hi + 0.05, 0.14, 2.05, 2.1));
-    }
-    for (const item of items) {
-      for (const [mat, u0, v0, z0, u1, v1, z1] of partsOf(item, ROOM_H)) {
-        const [x0, y0, x1, y1] = itemRect(item, u0, v0, u1, v1);
-        add(mat, [x0, y0, z0, x1, y1, z1]);
-      }
-    }
-    // Curtains either side of the windows of living rooms and bedrooms, on a rail.
-    for (const w of walls) {
-      if (w.kind !== "window") continue;
-      const [mx, my] = [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2];
-      const i = apt.rooms.findIndex((r) => (r.kind === "living" || r.kind === "bedroom") && r.rects.some((R) => onEdge(R, mx, my)));
-      if (i < 0) continue;
-      const [ax, ay] = roomAnchor(apt.rooms[i]);
-      const horizontal = Math.abs(w.a[1] - w.b[1]) < 1e-3;
-      const inward = horizontal ? Math.sign(ay - my) : Math.sign(ax - mx);
-      const [lo, hi] = horizontal ? [Math.min(w.a[0], w.b[0]), Math.max(w.a[0], w.b[0])] : [Math.min(w.a[1], w.b[1]), Math.max(w.a[1], w.b[1])];
-      const at = (horizontal ? my : mx) + inward * 0.22;
-      const panel = (u0: number, u1: number, d: number, z0: number, z1: number): Box => horizontal
-        ? [u0, Math.min(at, at + inward * d), z0, u1, Math.max(at, at + inward * d), z1]
-        : [Math.min(at, at + inward * d), u0, z0, Math.max(at, at + inward * d), u1, z1];
-      add("curtain", panel(lo - 0.15, lo + 0.3, 0.1, 0.04, HEAD + 0.15));
-      add("curtain", panel(hi - 0.3, hi + 0.15, 0.1, 0.04, HEAD + 0.15));
-      add("frame", panel(lo - 0.2, hi + 0.2, 0.03, HEAD + 0.15, HEAD + 0.18));
-    }
-    // A lamp in the middle of each room's ceiling, the ceiling itself when stood in.
-    apt.rooms.forEach((room) => {
-      const [cx, cy] = roomAnchor(room);
-      if (!walk) return;       // no ceiling over the dollhouse, so no lamps either
-      if (room.kind !== "balcony") add("lamp", [cx - 0.22, cy - 0.22, ROOM_H - 0.06, cx + 0.22, cy + 0.22, ROOM_H]);
-      for (const [x0, y0, x1, y1] of room.rects) add("ceiling", [x0, y0, ROOM_H, x1, y1, ROOM_H + 0.05]);
-    });
-    return [...out.entries()];
-  }, [catalog, apt, top, walk]);
-
-  // The floors, room by room, in the package's finishes; clicking one stands you in that room.
-  const tiles = useMemo(() => apt.rooms.flatMap((room, i) => room.rects.map((rect) => ({ rect, i, kind: room.kind }))), [apt]);
-  const finishes = useMemo(() => new Float32Array(tiles.map((x) => FINISH_CODE[x.kind])), [tiles]);
-  const tileRef = useRef<InstancedMesh>(null!);
-  const tileMaterial = useMemo(() => floorTileMaterial(true), []);
-  useEffect(() => () => tileMaterial.dispose(), [tileMaterial]);
+  const built = useMemo(() => buildInterior(catalog, apt, top, walk), [catalog, apt, top, walk]);
+  useEffect(() => () => built.geoms.forEach((g) => g.dispose()), [built]);
+  // Reflections of a plain white room rather than the sky, which would tint every gloss blue indoors.
+  const gl = useThree((s) => s.gl);
+  const env = useMemo(() => roomEnvironment(gl), [gl]);
+  const materials = useMemo(() => {
+    const m = makeInteriorMaterials(finish);
+    for (const x of Object.values(m)) x.envMap = env;
+    return m;
+  }, [finish, env]);
+  useEffect(() => () => Object.values(materials).forEach((m) => m.dispose()), [materials]);
+  // Indoors the sky's light comes in by the windows (roomLight.ts), not from all round.
+  const envIntensity = night ? (walk ? 0.08 : 0.15) : walk ? 0.35 : 0.8;
   useLayoutEffect(() => {
-    placeBoxes(tileRef.current, tiles.map(({ rect: [x0, y0, x1, y1] }) => [x0, y0, top - 0.12, x1, y1, top]));
-    const c = new Color();
-    tiles.forEach(({ kind }, k) => tileRef.current.setColorAt(k, c.set(finish === "dark" ? DARK_FLOORS[kind] : ROOM_FILL[kind])));
-    tileRef.current.instanceColor!.needsUpdate = true;
-  }, [tiles, top, finish]);
+    for (const [key, m] of Object.entries(materials) as [IMat, typeof materials[IMat]][]) {
+      m.envMapIntensity = key === "mirror" || key === "chrome" || key === "steel" ? envIntensity * 2.5 : envIntensity;
+      if (key === "glow") m.emissiveIntensity = night ? 2.4 : 0.5;
+      if (key === "shade") m.emissiveIntensity = night ? 1.1 : 0;
+    }
+  }, [materials, envIntensity, night]);
+  useLayoutEffect(() => setRoomLight(apt, built, top, night, walk), [apt, built, top, night, walk]);
+
   const onFloor = (e: ThreeEvent<MouseEvent>) => {
-    if (e.delta > 4 || e.instanceId === undefined) return;
+    if (e.delta > 4) return;
+    const i = roomAt(apt, e.point.x, -e.point.z);
+    if (i < 0) return;
     e.stopPropagation();
-    onRoom(tiles[e.instanceId].i);
+    onRoom(i);
   };
 
   // In the dollhouse, the rest of the floor as a pale plate with the other apartments outlined.
@@ -197,25 +174,23 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: P
     catalog.apartments.filter((a) => a.tower === apt.tower && a.floor === apt.floor && a.id !== apt.id)
       .map((a) => cellsOf(catalog, a).map((c) => c.rect)), top - 0.01), [catalog, apt, top]);
   const [bx0, by0, bx1, by1] = aptBounds(catalog, apt);
-  const shadowAt = toWorld((bx0 + bx1) / 2, (by0 + by1) / 2, top + 0.003);
-  const glow = night ? 0.1 : 0.06;     // a little bounce light, so rooms out of the sun aren't black
-  const lamps = apt.rooms.filter((r) => r.kind !== "balcony").map(roomAnchor);
+  const shadowAt = toWorld((bx0 + bx1) / 2, (by0 + by1) / 2, top + 0.016);
   const doors = useMemo(() => doorways(catalog, apt), [catalog, apt]);
 
   return (
     <>
-      {groups.map(([mat, boxes]) => SOFT.has(mat)
-        ? <Rounded key={`${mat}-${finish}`} mat={mat} boxes={boxes} night={night} finish={finish} glow={glow} />
-        : <Instances key={`${mat}-${boxes.length}-${finish}`} mat={mat} boxes={boxes} night={night} finish={finish} glow={glow} />)}
-      <instancedMesh ref={tileRef} args={[undefined, undefined, tiles.length]} material={tileMaterial} receiveShadow
-        frustumCulled={false} onClick={onFloor}>
-        <boxGeometry>
-          <instancedBufferAttribute attach="attributes-aFinish" args={[finishes, 1]} />
-        </boxGeometry>
-      </instancedMesh>
-      {night && lamps.map(([x, y], k) => (
-        <pointLight key={k} position={[x, y, top + ROOM_H - 0.35]} intensity={3.2} distance={7} decay={1.6} color="#ffd6a0" />
+      {[...built.geoms.entries()].map(([mat, geometry]) => (
+        <mesh key={`${mat}-${geometry.uuid}`} geometry={geometry} material={materials[mat]}
+          castShadow={!SEE_THROUGH.has(mat) && !FLOOR_MATS.has(mat)} receiveShadow
+          onClick={FLOOR_MATS.has(mat) ? onFloor : undefined} />
       ))}
+      <Suspense fallback={null}>
+        <Boundary retries={2} fallback={() => null} onRetry={() => useGLTF.clear(KIT_URL())}>
+          <Suspense fallback={null}>
+            <FurnitureKit placements={built.kit} envIntensity={envIntensity} own={materials} env={env} night={night} />
+          </Suspense>
+        </Boundary>
+      </Suspense>
       {!walk && (
         <>
           <mesh position={[(tower.rect[0] + tower.rect[2]) / 2, (tower.rect[1] + tower.rect[3]) / 2, top - 0.2]} receiveShadow>
@@ -248,8 +223,70 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: P
       {/* Soft shadows under the furniture, drawn once; the group undoes the building rotation. */}
       <group rotation={[Math.PI / 2, 0, 0]}>
         <ContactShadows key={`${apt.id}-${walk}`} frames={1} position={shadowAt.toArray()} scale={[bx1 - bx0 + 1, by1 - by0 + 1]}
-          resolution={512} far={1.2} blur={2.2} opacity={0.45} color="#2a2622" />
+          resolution={1024} far={0.9} blur={1.6} opacity={0.55} color="#2a2219" />
       </group>
     </>
   );
+}
+
+let ENV: Texture | null = null;
+function roomEnvironment(gl: WebGLRenderer): Texture {
+  if (!ENV) {
+    const pmrem = new PMREMGenerator(gl);
+    ENV = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+  }
+  return ENV;
+}
+
+/** Fills the shared lighting uniforms (roomLight.ts) for this apartment:
+ *  its rooms' rectangles, which of their edges are walls, the windows, the
+ *  lamps that are on, and each room's bounce light. */
+function setRoomLight(apt: Apartment, built: BuiltInterior, top: number, night: boolean, walk: boolean) {
+  const U = ROOM_UNIFORMS;
+  const rects = apt.rooms.flatMap((room, i) => room.rects.map((r) => ({ r, i })));
+  const touches = (a: Rect, b: Rect, side: number) => {
+    const ov = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 0.05;
+    if (side === 0) return Math.abs(a[1] - b[3]) < 0.03 && ov(a[0], a[2], b[0], b[2]);
+    if (side === 1) return Math.abs(a[3] - b[1]) < 0.03 && ov(a[0], a[2], b[0], b[2]);
+    if (side === 2) return Math.abs(a[0] - b[2]) < 0.03 && ov(a[1], a[3], b[1], b[3]);
+    return Math.abs(a[2] - b[0]) < 0.03 && ov(a[1], a[3], b[1], b[3]);
+  };
+  U.uNumRects.value = Math.min(rects.length, MAX_RECTS);
+  rects.slice(0, MAX_RECTS).forEach(({ r, i }, k) => {
+    U.uRects.value[k].set(r[0], r[1], r[2], r[3]);
+    const open = [0, 1, 2, 3].map((side) => rects.some((o) => o.i === i && o.r !== r && touches(r, o.r, side)));
+    U.uRectEdge.value[k].set(...(open.map((o) => (o ? 0 : 1)) as [number, number, number, number]));
+    U.uRectRoom.value[k] = i;
+  });
+  const wins = built.windows.slice(0, MAX_WINDOWS);
+  U.uNumWin.value = wins.length;
+  wins.forEach((w, k) => {
+    w.corners.forEach(([x, y, z], c) => U.uWin.value[k * 4 + c].copy(toWorld(x, y, z)));
+    U.uWinRoom.value[k] = w.room;
+  });
+  const lamps = built.lamps.filter((l) => (night ? l.night : l.day)).slice(0, MAX_LAMPS);
+  U.uNumLamp.value = lamps.length;
+  lamps.forEach((l, k) => {
+    const p = toWorld(...l.at);
+    U.uLamp.value[k].set(p.x, p.y, p.z, l.power * (night ? 1 : 0.8));
+    U.uLampRoom.value[k] = l.room;
+  });
+  U.uFloorY.value = top;
+  U.uCeilH.value = walk ? ROOM_H : 99;
+  U.uAO.value = walk ? 0.45 : 0.3;
+  const sky = walk ? 2.4 : 1.2;
+  if (night) U.uSky.value.set(0.015, 0.02, 0.035);
+  else U.uSky.value.set(sky * 1.0, sky * 0.99, sky * 0.97);
+  U.uLampColor.value.set(1.0, 0.72, 0.45);
+  U.uOut.value.setScalar(walk || night ? 0 : 0.45);
+  apt.rooms.slice(0, MAX_ROOMS).forEach((room, i) => {
+    const glass = built.windows.filter((w) => w.room === i)
+      .reduce((s, w) => s + Math.hypot(w.corners[1][0] - w.corners[0][0], w.corners[1][1] - w.corners[0][1]) * (w.corners[2][2] - w.corners[1][2]), 0);
+    const ratio = glass / Math.max(room.area_m2, 1);
+    const lit = lamps.filter((l) => l.room === i).reduce((s, l) => s + l.power, 0);
+    const day = night ? 0 : (walk ? 0.12 + Math.min(0.5, ratio * 1.6) : 0.05);
+    const warm = lit * 0.05 / Math.max(room.area_m2 / 10, 0.6);
+    U.uRoomAmb.value[i].set(day * 1.0 + warm * 1.0, day * 0.97 + warm * 0.74, day * 0.92 + warm * 0.5);
+  });
 }

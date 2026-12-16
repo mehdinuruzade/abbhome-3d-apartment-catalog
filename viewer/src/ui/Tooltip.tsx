@@ -1,15 +1,11 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import { formatPriceIn, useT } from "../i18n";
-import type { SunDay } from "../sun/solar";
-import type { Hover } from "../viewer/BuildingViewer";
-import { apartmentSun } from "./ComparePanel";
+import type { Hover } from "../viewer/shared";
 import { PlanThumb } from "./Units";
 
 interface Props {
   catalog: Catalog;
-  /** The day whose sun hours the card gives (today, or the sun study's date). */
-  day: SunDay;
   hover: Hover;
   x: number;
   y: number;
@@ -25,7 +21,7 @@ interface Props {
  *  apartment as a card: its plan, number, rooms, area, floor, price, status
  *  and hours of sun, with what a click and a double-click do (on a phone's
  *  tap preview, buttons for them). Over the core or the shops: the floor. */
-export function Tooltip({ catalog, day, hover, x, y, available, pinned, onOpen, onOpenFloor }: Props) {
+export function Tooltip({ catalog, hover, x, y, available, pinned, onOpen, onOpenFloor }: Props) {
   const t = useT();
   const { apt } = hover;
   // On a phone the card docks above the floor row and the menu, the full width,
@@ -50,7 +46,6 @@ export function Tooltip({ catalog, day, hover, x, y, available, pinned, onOpen, 
   }, [x, y, docked, hover.tower, hover.floor, apt?.id, pinned]);
   const style: CSSProperties = docked ? {} : place ? { left: place.left, top: place.top } : { left: x + 14, top: y + 14, visibility: "hidden" };
   const isTower = hover.floor === null;
-  const sun = apt && apartmentSun(catalog, apt, day);
 
   return (
     <div ref={ref} className={["tooltip", pinned && "pinned", apt && "apt-card", docked && "docked"].filter(Boolean).join(" ")} style={style}
@@ -72,7 +67,6 @@ export function Tooltip({ catalog, day, hover, x, y, available, pinned, onOpen, 
             <span>{t.rooms(apt.room_count)} · {formatArea(apt.area_m2)}</span>
             <span className="muted">{t.floor(apt.floor)} · {t.tower(apt.tower)} · {apt.type}</span>
             <strong className="card-price">{formatPriceIn(apt.price, t)}</strong>
-            {sun && sun.bearings.length > 0 && <span className="card-sun">☀ {t.sunHours(sun.hours.toFixed(1))}</span>}
           </div>
         </div>
       ) : (

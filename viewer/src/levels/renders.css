@@ -1,0 +1,74 @@
+/* The Blender renders inside the catalog (levels/renders.tsx) */
+.unit-render { display: block; width: 100%; height: auto; max-height: 360px; border-radius: 8px; background: #fafafa; }
+.big-plan .unit-render { height: 100%; max-height: none; min-height: 0; }
+.render-room text { font: 700 34px system-ui, sans-serif; text-anchor: middle; fill: #16181d; pointer-events: none;
+  paint-order: stroke; stroke: rgba(255, 255, 255, 0.88); stroke-width: 7px; stroke-linejoin: round; }
+.render-room text.sub { font-weight: 500; font-size: 27px; fill: #3d444d; }
+
+.floor-render { display: block; width: 100%; height: 100%; min-height: 0; }
+.render-unit polygon { fill: transparent; stroke: transparent; stroke-width: 3; vector-effect: non-scaling-stroke; cursor: pointer; outline: none;
+  transition: fill 0.12s, stroke 0.12s; }
+.render-unit polygon:hover, .render-unit polygon:focus-visible { fill: color-mix(in srgb, var(--status) 36%, transparent); stroke: #fff; }
+.render-unit.picked polygon { stroke: var(--accent); fill: color-mix(in srgb, var(--accent) 20%, transparent); }
+.render-unit.dim polygon { fill: rgba(250, 250, 250, 0.72); }
+.render-unit.dim .render-tag { opacity: 0.35; }
+.render-tag { pointer-events: none; }
+.render-tag rect { fill: rgba(255, 255, 255, 0.94); stroke: var(--status); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.render-tag text { font: 700 27px system-ui, sans-serif; text-anchor: middle; fill: #16181d; }
+.render-tag text.sub { font-weight: 500; font-size: 21px; fill: #59636e; }
+
+/* The availability dialog's floor-plan view */
+.floor-view { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-height: 0; }
+.floor-chips { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.floor-chips button { flex: none; min-width: 38px; padding: 6px 0; border-radius: 999px; font-weight: 600; font-size: 13px; }
+.floor-view .floor-render { background: #fafafa; border-radius: 10px; }
+.availability.plan-view { height: 100%; }
+
+/* The default stage: renders in place of the live 3D scene (PlanStage.tsx) */
+.plan-stage { position: absolute; inset: 0; background: #e9ebee; }
+.plan-stage svg { display: block; width: 100%; height: 100%; }
+.plan-stage.floor { display: grid; padding: 76px calc(var(--beside-rail) + 8px) 150px 324px; box-sizing: border-box; background: #fafafa; }
+.details-open .plan-stage.floor { padding-right: calc(var(--beside-details) + 8px); }
+.stage-outline { fill: none; stroke: transparent; stroke-width: 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.stage-outline.lit, .stage-tower:hover .stage-outline { stroke: rgba(255, 255, 255, 0.9); }
+.stage-band { fill: transparent; stroke: transparent; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: pointer; }
+.stage-band:hover, .stage-band.lit { fill: rgba(31, 95, 214, 0.45); stroke: #fff; }
+.stage-band.none { cursor: default; }
+.stage-band.none:hover { fill: rgba(110, 110, 110, 0.3); }
+.stage-band.empty:hover { fill: rgba(110, 110, 110, 0.3); }
+.stage-tower.off .stage-band:not(:hover) { fill: rgba(255, 255, 255, 0.18); }
+.stage-badge { cursor: pointer; outline: none; }
+.stage-badge circle { fill: rgba(255, 255, 255, 0.95); filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.3)); }
+.stage-badge text { font-weight: 800; font-family: system-ui, sans-serif; text-anchor: middle; fill: #1f2328; }
+.stage-badge.on circle, .stage-badge:hover circle, .stage-badge:focus-visible circle { fill: var(--accent); }
+.stage-badge.on text, .stage-badge:hover text, .stage-badge:focus-visible text { fill: #fff; }
+
+/* The switch between the renders and the live 3D scene, and the 3D scene's loading note */
+.mode-switch {
+  bottom: 84px; left: 312px; right: var(--beside-rail); width: fit-content; margin: 0 auto; display: flex; align-items: center; gap: 8px;
+  padding: 9px 18px; border-radius: 999px; font-weight: 700; font-size: 13.5px; cursor: pointer;
+}
+.mode-switch.to-3d { background: var(--accent); color: #fff; border-color: transparent; }
+.mode-switch.to-3d:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+.mode-switch svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.three-on .mode-switch { bottom: 132px; padding: 6px 14px; font-size: 12.5px; }
+.details-open .mode-switch { right: var(--beside-details); }
+.inside-on .mode-switch, .locating .mode-switch { display: none; }
+.scene-loading {
+  position: absolute; z-index: 20; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px;
+  background: rgba(233, 235, 238, 0.86); backdrop-filter: blur(6px); color: #1f2328; font-weight: 600; pointer-events: none;
+}
+.scene-loading .loading-bar { margin: 0; background: rgba(0, 0, 0, 0.12); }
+/* Until the towers are in, the masterplan render stands in for the scene, the note over it. */
+.scene-loading.with-poster { background: #e9ebee; align-content: end; padding-bottom: 18vh; }
+.scene-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; }
+.scene-loading.with-poster > span { background: rgba(255, 255, 255, 0.85); padding: 6px 12px; border-radius: 6px; }
+.no-3d-note { margin: 0; font-size: 12px; color: var(--muted); }
+@media (max-width: 719px) {
+  .plan-stage.floor, .details-open .plan-stage.floor { padding: 112px 8px calc(var(--bottom-nav) + 76px); }
+  .details-open .plan-stage.floor { padding-bottom: 54%; }
+  .mode-switch, .three-on .mode-switch { left: 8px; right: auto; margin: 0; bottom: calc(var(--bottom-nav) + 72px); padding: 9px 14px; }
+  .details-open .mode-switch { display: none; }
+}
+
+.scene-failed { z-index: 25; top: 76px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 10px 14px; font-size: 13.5px; }
