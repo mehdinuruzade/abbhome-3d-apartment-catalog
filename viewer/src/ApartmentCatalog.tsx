@@ -31,16 +31,16 @@ import { PlanStage } from "./levels/PlanStage";
 import { Boundary } from "./ui/Boundary";
 import { GPU } from "./viewer/assets";
 import { setAssetBase } from "./assetBase";
+import { importRetry, retryBrokenImages } from "./net";
 
 export interface ApartmentCatalogProps {
   /** Folder holding cells.json and apartments.json, with a trailing slash. */
   dataUrl?: string;
   /** The model. Default: building.glb in `dataUrl`. */
   modelUrl?: string;
-  /** Folder holding the rest of the package (trees, cars, furniture, sky,
-   *  light, backdrop, plan renders, decoder). Default: `dataUrl`, so a whole
-   *  package served from one address needs `dataUrl` alone. */
-  assetsUrl?: string;
+  /** Folder holding the shared kit, the same for every project (trees, cars,
+   *  furniture, interior textures, sky, decoder). Default: `dataUrl`. */
+  sharedUrl?: string;
   /** The live data API, with a trailing slash: GET <apiUrl>apartments gives
    *  statuses and prices, POST <apiUrl>events takes analytics. null: read-only
    *  from apartments.json. */
@@ -64,10 +64,11 @@ export interface ApartmentCatalogProps {
 
 export type { CatalogUser, PurchaseRoute };
 
-const Brochure = lazy(() => import("./ui/Brochure"));
+retryBrokenImages();
+const Brochure = lazy(importRetry(() => import("./ui/Brochure")));
 // The live 3D scene (three.js, react-three-fiber, drei and src/viewer/*) is its
 // own chunk, fetched only when the visitor opens 3D, while the model downloads.
-const loadScene = () => import("./viewer/BuildingViewer");
+const loadScene = importRetry(() => import("./viewer/BuildingViewer"));
 const BuildingViewer = lazy(() => loadScene().then((m) => ({ default: m.BuildingViewer })));
 
 /** The interactive catalog: drop this into a page that gives it a size. A
@@ -98,17 +99,17 @@ function useCatalog(dataUrl: string, apiUrl: string | null) {
   return { catalog, error };
 }
 
-function BrochurePage({ dataUrl = "/", assetsUrl = dataUrl, apiUrl = API_URL, id }: ApartmentCatalogProps & { id: string }) {
-  setAssetBase(assetsUrl);
+function BrochurePage({ dataUrl = "/", sharedUrl = dataUrl, apiUrl = API_URL, id }: ApartmentCatalogProps & { id: string }) {
+  setAssetBase(dataUrl, sharedUrl);
   const { catalog, error } = useCatalog(dataUrl, apiUrl);
   if (error) return <div className="catalog-status">{error}</div>;
   return catalog && <Suspense fallback={null}><Brochure catalog={catalog} id={id} /></Suspense>;
 }
 
-function CatalogLoader({ dataUrl = "/", modelUrl = `${dataUrl}building.glb`, assetsUrl = dataUrl, apiUrl = API_URL,
+function CatalogLoader({ dataUrl = "/", modelUrl = `${dataUrl}building.glb`, sharedUrl = dataUrl, apiUrl = API_URL,
   enquiryUrl = ENQUIRY_URL, ...host }: ApartmentCatalogProps) {
   // Before the first fetch of anything from the package, this render included.
-  setAssetBase(assetsUrl);
+  setAssetBase(dataUrl, sharedUrl);
   const { catalog, error } = useCatalog(dataUrl, apiUrl);
   const t = useT();
   // A device that will show 3D starts on the scene's code and the model at

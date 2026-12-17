@@ -32,13 +32,13 @@ The look follows `docs/RENDER_STYLE.md`.
 python3 tools/package_project.py projects/<developer>/<project>
 ```
 with `projects/<developer>/<project>/project.json` holding the name, address, ABB project id, the
-service's address and each tower's building id. It writes `package/<developer>/<project>/`
+service's address and each tower's building id. It writes the shared kit once to `package/shared/kit-1/`, and the project to `package/<developer>/<project>/`
 (for Green by Avant: `projects/avant/green/` → `package/avant/green/`). What the
 developer sends goes in `projects/<developer>/<project>/inputs/`.
 
 | File | What it is |
 |---|---|
-| `manifest.json` | every file with size, checksum and role (`project` or `shared`); towers and their building ids; map pin; counts |
+| `manifest.json` | every file with size and checksum; which shared kit it needs; towers and their building ids; map pin; counts |
 | `building.glb` | the towers and the site, Draco-compressed, textures inside |
 | `cells.json` | **the selectable shapes**: every cell of every tower and floor with a stable id, its box in metres, and the towers' and floors' definitions |
 | `apartments.json` | every apartment: id, tower, floor, type, rooms, area, room list, and the cells it is made of |
@@ -46,9 +46,12 @@ developer sends goes in `projects/<developer>/<project>/inputs/`.
 | `site.json`, `landmarks.json` | trees, cars, lamps, roads, neighbours; landmarks and street names |
 | `light/`, `backdrop/` | baked daylight; the far city |
 | `levels/` | furnished plan renders with room and apartment outlines |
-| `draco/`, `furniture.glb`, `interior/`, `trees*`, `cars.glb`, `env/` | shared by every project |
 
-Green by Avant: 73 files, 11 MB (6.5 MB project, 4.5 MB shared).
+and in `package/shared/kit-1/`, shared by every project: `draco/`,
+`furniture.glb`, `interior/`, `trees*`, `cars.glb`, `env/`, with its own `manifest.json`.
+
+
+Green by Avant: 28 files, 6.5 MB. The kit: 45 files, 4.5 MB.
 
 ### Ids
 - Apartment: `<tower>-F<floor, two digits>-<type>`, e.g. `B-F07-2A`.
@@ -59,18 +62,21 @@ These stay the same when a model is re-exported, so stored links survive.
 itself; nobody draws outlines by hand.
 
 ## 4. What the engineer does
-1. Uploads `package/<developer>/<project>/` unchanged (paths kept) to file hosting, with long cache times and CORS for the site.
+1. Uploads `package/<developer>/<project>/` unchanged (paths kept) to file hosting, with long cache times and CORS for the site; and `package/shared/kit-1/` the same way, the first time only.
 2. Renders the catalog component on the project page:
-   `<ApartmentCatalog dataUrl="<address>/" … />` (props in `viewer/README.md`, "Embedding").
+   `<ApartmentCatalog dataUrl="<project address>/" sharedUrl="<kit address>/" … />` (props in `viewer/README.md`, "Embedding").
 3. Sets the data service and the towers' building ids for that project
    (`VITE_ABB_SPIN_API`, `VITE_ABB_BUILDINGS`, or the equivalent per-project settings once the page passes them as props).
 4. On pages outside abbhome.az (previews), keeps the `/abb-spin/` pass-through: the service answers abbhome.az only.
 
-One address is enough: the model, the data and the shared files (trees, cars,
-furniture, sky, decoder) are all loaded from `dataUrl`. `modelUrl` and
-`assetsUrl` exist only for hosting those parts somewhere else. The demo build
-takes the address from `VITE_PACKAGE_URL`. Checked with the package served from
-a separate address: scene and interiors loaded from it alone.
+Two addresses: `dataUrl` is the project's folder, `sharedUrl` the shared kit's.
+The kit (trees, cars, furniture, interior textures, sky, decoder) is the same
+for every project, so it is uploaded once and a visitor who has seen one
+project does not download it again for the next. A changed kit gets a new
+folder (`kit-2`), and projects already published keep the one they were made
+with. The demo build takes the addresses from `VITE_PACKAGE_URL` and
+`VITE_SHARED_URL`. Checked with the two folders served from two separate
+addresses: scene and interiors loaded from them alone.
 
 ## 5. Linking apartments to data (admin)
 On abbhome.az the admin team links each selectable apartment of the model to a

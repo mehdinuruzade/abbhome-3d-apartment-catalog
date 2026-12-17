@@ -1,4 +1,4 @@
-import { asset } from "../assetBase";
+import { shared } from "../assetBase";
 import {
   Color, DoubleSide, MeshPhysicalMaterial, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader,
 } from "three";
@@ -33,7 +33,7 @@ function tex(name: string, map: "diff" | "nor_gl" | "rough", size: number): Text
     const file = `${name}_${map}`;
     let base = files.get(file);
     if (!base) {
-      base = loader.load(asset(`interior/${file}.webp`), () => {
+      base = loader.load(shared(`interior/${file}.webp`), () => {
         // The picture has arrived: every tile size of it can upload now.
         for (const [k, c] of cache) if (k.startsWith(`${file}_`)) c.needsUpdate = true;
       });

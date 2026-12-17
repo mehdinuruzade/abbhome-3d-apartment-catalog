@@ -449,7 +449,8 @@ import "./catalog-viewer/styles.css";
 
 <div style={{ height: "80vh" }}>
   <ApartmentCatalog
-    dataUrl="https://abbhome.az/catalog/avant/green/"  // the project's package (tools/package_project.py), unchanged
+    dataUrl="https://abbhome.az/catalog/avant/green/"   // the project's package (tools/package_project.py), unchanged
+    sharedUrl="https://abbhome.az/catalog/shared/kit-1/" // the shared kit, the same for every project
     apiUrl="https://abbhome.az/api/catalog/"          // GET apartments (live); POST events (optional); null = static
     lang={siteLanguage}                                // "az" | "en" | "ru"
     user={abbUser ? { id: abbUser.id, name: abbUser.name } : null}
@@ -462,8 +463,9 @@ import "./catalog-viewer/styles.css";
 
 | Prop | What it does |
 |---|---|
-| `dataUrl` | The project's package folder, with a trailing slash. Everything is loaded from it: the model, the data and the shared files. |
-| `modelUrl`, `assetsUrl` | Only to host the model (default `<dataUrl>building.glb`) or the shared files (default `dataUrl`) somewhere else. |
+| `dataUrl` | The project's package folder, with a trailing slash: the model, the data, baked light, backdrop, plan renders. |
+| `sharedUrl` | The shared kit's folder (trees, cars, furniture, interior textures, sky, decoder), the same for every project. Default: `dataUrl`. |
+| `modelUrl` | Only to host the model elsewhere (default `<dataUrl>building.glb`). |
 | `apiUrl` | The live data API (below); `null` for read-only. |
 | `lang` | Sets the language (otherwise the visitor's choice, then the browser's). |
 | `user` | The logged-in ABB Home user (`{ id, name }`), or `null`. Pass it (even as `null`) whenever the site manages login: the mock login is used only when it is left out. |

@@ -2,13 +2,13 @@
 // in development, next to building.glb on the host): see blender/export_trees.py,
 // blender/export_cars.py and blender/export_sky.py.
 
-import { asset } from "../assetBase";
+import { shared } from "../assetBase";
 
-export const TREES_URL = () => asset("trees.glb");
-export const LEAVES_URL = () => asset("trees_leaves.webp");
-export const CARS_URL = () => asset("cars.glb");
-export const SKY_URL = () => asset("env/sky.webp");
-export const GROUND_URL = (name: string) => asset(`env/${name}.jpg`);
+export const TREES_URL = () => shared("trees.glb");
+export const LEAVES_URL = () => shared("trees_leaves.webp");
+export const CARS_URL = () => shared("cars.glb");
+export const SKY_URL = () => shared("env/sky.webp");
+export const GROUND_URL = (name: string) => shared(`env/${name}.jpg`);
 
 /** What this device can do in live 3D, measured once: "none" (no WebGL 2, or
  *  only software drawing), "low" (phones and tablets, few cores, little memory,

@@ -1,10 +1,15 @@
 """Collect one project's hand-over package for the engineers.
 
-    python3 tools/package_project.py projects/green-by-avant.json [--no-links]
+    python3 tools/package_project.py projects/<developer>/<project> [--no-links]
 
 Reads the project's settings file and the exported files in web/, and writes
-package/<developer>/<project>/: everything the 3D catalog loads for this project, laid out as
-the catalog expects it, plus
+
+    package/<developer>/<project>/   what was made for this project (the catalog's `dataUrl`)
+    package/shared/<kit>/            what every project uses: trees, cars, furniture,
+                                     textures, decoder (the catalog's `sharedUrl`).
+                                     Uploaded once; browsers keep it between projects.
+
+The project folder also holds
 
     manifest.json   every file with its size, checksum and role, and the project's settings
     links.csv       each selectable apartment of the model and, where ABB Home's
@@ -34,6 +39,9 @@ PROJECT = [
     "building.glb", "cells.json", "apartments.json", "site.json", "landmarks.json",
     "light/*", "backdrop/*", "levels/*",
 ]
+# The shared kit's version. Raise it whenever a shared file changes: projects
+# already published keep loading the kit they were made with.
+KIT = "kit-1"
 SHARED = [
     "draco/*", "furniture.glb", "interior/*.webp", "trees.glb", "trees_leaves.webp", "cars.glb",
     "env/asphalt.jpg", "env/grass.jpg", "env/paving.jpg", "env/sky.webp", "env/sky.json",
@@ -108,13 +116,30 @@ def main():
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
-    manifest_files = []
-    for role, patterns in (("project", PROJECT), ("shared", SHARED)):
+    def collect(patterns, to):
+        listed = []
         for path in files(patterns):
             rel = path.relative_to(WEB)
-            (out / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, out / rel)
-            manifest_files.append({"path": str(rel), "role": role, "bytes": path.stat().st_size, "sha256": sha(path)})
+            (to / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, to / rel)
+            listed.append({"path": str(rel), "bytes": path.stat().st_size, "sha256": sha(path)})
+        return listed
+
+    manifest_files = collect(PROJECT, out)
+
+    # The shared kit: written once per version, and checked against it afterwards.
+    kit = ROOT / "package" / "shared" / KIT
+    kit_manifest = kit / "manifest.json"
+    if kit_manifest.exists():
+        kit_files = json.loads(kit_manifest.read_text())["files"]
+        now = {str(p.relative_to(WEB)): sha(p) for p in files(SHARED)}
+        if now != {f["path"]: f["sha256"] for f in kit_files}:
+            sys.exit(f"The shared files in web/ differ from package/shared/{KIT}: raise KIT in tools/package_project.py")
+    else:
+        kit_files = collect(SHARED, kit)
+        kit_manifest.write_text(json.dumps({"format": 1, "kit": KIT, "made": date.today().isoformat(),
+                                            "bytes": sum(f["bytes"] for f in kit_files), "files": kit_files}, indent=1))
+    kit_bytes = sum(f["bytes"] for f in kit_files)
 
     apartments = json.loads((WEB / "apartments.json").read_text())["apartments"]
     cells = json.loads((WEB / "cells.json").read_text())
@@ -175,8 +200,8 @@ def main():
         },
         "ids": "Apartment: <tower>-F<floor, 2 digits>-<type>, e.g. B-F07-2A. Cell: <tower>-F<floor>-<cell>. Both are stable across re-exports.",
         "entry": {"data": ["cells.json", "apartments.json", "site.json", "landmarks.json"], "model": "building.glb"},
-        "bytes": {"total": total, "project": sum(f["bytes"] for f in manifest_files if f["role"] == "project"),
-                  "shared": sum(f["bytes"] for f in manifest_files if f["role"] == "shared")},
+        "shared": {"kit": KIT, "path": f"shared/{KIT}/", "bytes": kit_bytes, "files": len(kit_files)},
+        "bytes": total,
         "files": manifest_files,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
@@ -184,17 +209,19 @@ def main():
 
 Made {manifest["made"]} by `tools/package_project.py`. Full guide: `docs/HANDOVER.md` in the catalog repository.
 
-- {len(manifest_files)} files, {total / 1e6:.1f} MB ({manifest["bytes"]["project"] / 1e6:.1f} MB for this project, {manifest["bytes"]["shared"] / 1e6:.1f} MB shared by every project).
-- {len(apartments)} selectable apartments in {len(cells["towers"])} towers; {linked} linked to ABB Home's data, {guessed} of those to confirm.
+- {len(manifest_files)} files, {total / 1e6:.1f} MB, made for this project. It also needs the shared kit `shared/{KIT}/` ({kit_bytes / 1e6:.1f} MB, the same for every project).
+- {len(apartments)} selectable apartments in {len(cells["towers"])} towers.
 
 ## Engineer
 1. Upload this folder as it is (keep the paths) to the file hosting; serve it with long cache times and CORS for the site.
-2. Give the catalog component that address as `dataUrl` and `<address>/building.glb` as `modelUrl`.
-3. Set the towers' building ids (`manifest.json` → `towers`) and the data service's address.
+2. Upload `shared/{KIT}/` the same way, once: later projects reuse it.
+3. Give the catalog component this folder's address as `dataUrl` and the kit's as `sharedUrl`.
+4. Set the towers' building ids (`manifest.json` → `towers`) and the data service's address.
 
 ## Admin
-Open `links.csv`. Rows with a note in `check` need a look; the rest are linked. Each row gives the model's id (`model_id`) and the real apartment (`property_id`, `property_number`).
+Apartments are linked in ABB Home's admin (`apartments.json` lists the model's). `links.csv` is a first suggestion to pre-fill: rows with a note in `check` need a look.
 """)
+    print(f"package/shared/{KIT}: {len(kit_files)} files, {kit_bytes / 1e6:.1f} MB")
     print(f"package/{place}: {len(manifest_files)} files, {total / 1e6:.1f} MB; {len(apartments)} apartments, "
           f"{linked} linked, {guessed} to confirm, {len(unmatched_real)} real without a place in the model")
 

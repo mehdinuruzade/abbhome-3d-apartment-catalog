@@ -1,4 +1,4 @@
-import { asset } from "../assetBase";
+import { shared } from "../assetBase";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useGLTF } from "./gltf";
 import { Matrix4, Mesh, type BufferGeometry, type InstancedMesh, type MeshStandardMaterial, type Texture } from "three";
@@ -20,7 +20,7 @@ const REPLACE: Record<string, IMat> = {
 // blender/build_furniture_kit.py): one instanced mesh per piece and material,
 // placed where interiorBuild.ts puts it, lit by the room like the rest.
 
-export const KIT_URL = () => asset("furniture.glb");
+export const KIT_URL = () => shared("furniture.glb");
 
 interface Part { geometry: BufferGeometry; material: MeshStandardMaterial; local: Matrix4 }
 

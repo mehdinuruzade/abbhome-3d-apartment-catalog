@@ -70,7 +70,7 @@ function fadeNear(m: MeshStandardMaterial, key: string) {
 
 function leafMaterial(map: MeshStandardMaterial["map"]) {
   const m = new MeshStandardMaterial({
-    map, alphaTest: 0.5, side: DoubleSide, roughness: 0.82, metalness: 0, vertexColors: true, envMapIntensity: 0.6,
+    map, alphaTest: 0.5, side: DoubleSide, roughness: 0.82, metalness: 0, vertexColors: true,
   });
   m.color.setRGB(1.22, 1.25, 1.08);       // the scanned leaves are dark: lift them to a summer green
   m.onBeforeCompile = (shader) => {

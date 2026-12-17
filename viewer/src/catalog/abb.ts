@@ -1,4 +1,5 @@
 import type { Apartment, Status } from "./types";
+import { fetchRetry } from "../net";
 
 // Live apartment data from ABB Home's own service (the one behind the picture
 // viewer on abbhome.az): GET <api>buildings/<buildingId>/published-spin-viewer.
@@ -35,7 +36,7 @@ const STATUS: Record<string, Status> = { AVAILABLE: "available", RESERVED: "rese
 
 /** Every apartment of one building, once each (one on a corner is drawn on two views). */
 export async function fetchProperties(api: string, buildingId: number): Promise<AbbProperty[]> {
-  const res = await fetch(`${api}buildings/${buildingId}/published-spin-viewer`, { headers: { Accept: "application/json" } });
+  const res = await fetchRetry(`${api}buildings/${buildingId}/published-spin-viewer`, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`building ${buildingId}: ${res.status}`);
   const data = (await res.json()) as SpinViewer;
   const byId = new Map<number, AbbProperty>();

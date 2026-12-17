@@ -1,4 +1,5 @@
-import { asset } from "../assetBase";
+import "./retry";             // three's loaders try a dropped request again (before anything loads)
+import { shared } from "../assetBase";
 import { useGLTF as useDreiGLTF } from "@react-three/drei";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 
@@ -7,7 +8,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 // not fetched from a CDN. It starts downloading as soon as the 3D code runs,
 // alongside the building model, rather than once the model has arrived.
 
-const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
+const draco = new DRACOLoader().setDecoderPath(shared("draco/"));
 draco.preload();
 
 type Extend = NonNullable<Parameters<typeof useDreiGLTF>[3]>;

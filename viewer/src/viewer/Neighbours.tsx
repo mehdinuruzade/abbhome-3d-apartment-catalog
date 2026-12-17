@@ -20,6 +20,10 @@ const ROOF = 0.3;                     // their roof slab stands this far above t
 /** A box: centre, size along/out/up, the direction it faces (radians from +x), and an optional colour. */
 interface Piece { x: number; y: number; z: number; w: number; d: number; h: number; angle: number; colour?: string }
 const PARAPETS = ["#e4ddcf", "#c9d0d4", "#d6c4ab", "#ece8e0", "#b8bfc4"];
+// Window frames of the glazed balconies, one per building: white PVC mostly, some brown, some bare aluminium.
+const FRAMES = ["#eeeeea", "#eeeeea", "#e6e4de", "#6e5442", "#b9bcbd"];
+// The glazed part of a balcony: from the parapet's top (1.02 m) to just under the slab above.
+const GLAZING = { z: 1.02, h: 1.88, w: 2.76, d: 0.96, panes: 4, transom: 1.45 };
 type Kind = "housing" | "tank" | "unit" | "dish" | "parapet" | "glazing" | "glazingLit" | "slab";
 
 /** The five-storey panel blocks near the site, as in the client's photo, have
@@ -105,6 +109,7 @@ function details(blocks: NonNullable<Dressing["blocks"]>) {
     const flat = pitched(block) === null;     // a pitched roof carries no plant
     if (!pts.some(([x, y]) => Math.hypot(x - CENTRE.x, y - CENTRE.y) < 320)) continue;
     const parapet = PARAPETS[Math.floor(r() * PARAPETS.length)];      // one balcony finish per building
+    const frame = FRAMES[Math.floor(r() * FRAMES.length)];
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const edges = pts.map((a, i) => [a, pts[(i + 1) % pts.length]] as [Pt, Pt]);
     const onRoof = (margin: number) => {
@@ -154,7 +159,11 @@ function details(blocks: NonNullable<Dressing["blocks"]>) {
             const z = f * FLOOR;
             out.slab.push({ x, y, z: z - 0.05, w: 2.9, d: 1.1, h: 0.12, angle: face });
             out.parapet.push({ x, y, z: z + 0.07, w: 2.8, d: 1.0, h: 0.95, angle: face, colour: parapet });
-            (r() < 0.3 ? out.glazingLit : out.glazing).push({ x, y, z: z + 1.02, w: 2.76, d: 0.96, h: 1.45, angle: face });
+            (r() < 0.3 ? out.glazingLit : out.glazing).push({
+              x, y, z: z + GLAZING.z, w: GLAZING.w, d: GLAZING.d, h: GLAZING.h, angle: face, colour: frame,
+            });
+            // The glazing's head: closes the box where no balcony stands on the floor above.
+            out.slab.push({ x, y, z: z + GLAZING.z + GLAZING.h, w: 2.9, d: 1.1, h: 0.07, angle: face });
           } else if (r() < 0.09) {
             const [x, y] = at(s + (r() - 0.5) * 0.8, 0.17);
             out.unit.push({ x, y, z: f * FLOOR + 0.35, w: 0.8, d: 0.3, h: 0.55, angle: face });
@@ -188,10 +197,66 @@ const LOOK: Record<Kind, { color: string; roughness: number; metalness?: number;
   slab: { color: "#bdb7ab", roughness: 0.9 },
 };
 
+/** Glazed balconies as one box each: the shader draws the frames (outer frame,
+ *  mullions between GLAZING.panes panes on the long face, a transom), the glass
+ *  between them (reflective, dark inside, a curtain in some panes) and, lit at
+ *  night, the glow through the glass only. The frame colour is the instance's. */
+function glazingMaterial(lit: boolean) {
+  const m = new MeshStandardMaterial({ color: "#ffffff", roughness: 0.5, metalness: 0, emissive: lit ? "#ffb873" : "#000000" });
+  const { w, d, h, panes, transom } = GLAZING;
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vBoxN;\nvarying vec3 vBoxP;\nvarying float vBoxSeed;")
+      .replace("#include <uv_vertex>", `#include <uv_vertex>
+        vBoxN = normal; vBoxP = position;      // the unit box: x, y in [-0.5, 0.5], z in [0, 1]
+        #ifdef USE_INSTANCING
+          vBoxSeed = float(gl_InstanceID);
+        #else
+          vBoxSeed = 0.0;
+        #endif`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vBoxN;
+        varying vec3 vBoxP;
+        varying float vBoxSeed;
+        float boxHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        // Face of the box: long (along the wall), short (the ends) or the top and bottom.
+        bool longFace = abs(vBoxN.y) > 0.5, endFace = abs(vBoxN.x) > 0.5;
+        float faceW = longFace ? ${w.toFixed(2)} : ${d.toFixed(2)};
+        float panes = longFace ? ${panes.toFixed(1)} : 1.0;
+        // Metres across the face and up from the parapet.
+        vec2 mm = vec2(((longFace ? vBoxP.x : vBoxP.y) + 0.5) * faceW, vBoxP.z * ${h.toFixed(2)});
+        float paneW = faceW / panes;
+        float px = mod(mm.x, paneW);
+        float dist = min(min(px, paneW - px), min(mm.y, ${h.toFixed(2)} - mm.y));
+        dist = min(dist, abs(mm.y - ${transom.toFixed(2)}));
+        float aa = max(fwidth(dist), 1e-4);
+        float gFrame = (longFace || endFace) ? 1.0 - smoothstep(0.035 - aa, 0.035 + aa, dist) : 1.0;
+        // Glass: dark rooms behind it, each pane a little different, some with a pale curtain.
+        float pane = floor(mm.x / paneW) + (mm.y > ${transom.toFixed(2)} ? 7.0 : 0.0) + (endFace ? 13.0 : 0.0);
+        float hv = boxHash(vec2(vBoxSeed, pane));
+        vec3 glass = vec3(0.045, 0.055, 0.065) * (0.75 + 0.5 * hv);
+        float curtain = step(0.62, hv) * step(mm.y, ${transom.toFixed(2)});
+        glass = mix(glass, vec3(0.42, 0.38, 0.31), curtain * 0.8);
+        vec3 frameColour = diffuseColor.rgb;                                     // the instance's colour
+        diffuseColor.rgb = mix(glass, frameColour, gFrame);`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor = mix(mix(0.05, 0.6, curtain), 0.55, gFrame);`)
+      .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>
+        metalnessFactor = mix(mix(0.6, 0.0, curtain), 0.0, gFrame);`)
+      .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
+        totalEmissiveRadiance *= (1.0 - gFrame) * (0.55 + 0.9 * hv) * (1.0 + curtain);`);
+  };
+  m.customProgramCacheKey = () => (lit ? "neighbour-glazing-lit" : "neighbour-glazing");
+  return m;
+}
+
 function Pieces({ kind, pieces, night, castShadows }: { kind: Kind; pieces: Piece[]; night: boolean; castShadows: boolean }) {
   const ref = useRef<InstancedMesh>(null!);
   const geometry = useMemo(GEOMETRY[kind], [kind]);
   const material = useMemo(() => {
+    if (kind === "glazing" || kind === "glazingLit") return glazingMaterial(kind === "glazingLit");
     const { color, roughness, metalness = 0, glow } = LOOK[kind];
     // Pieces with their own colours take it from the instance; the rest from the material.
     return new MeshStandardMaterial({ color: kind === "parapet" ? "#ffffff" : color, roughness, metalness, emissive: glow ?? "#000000" });

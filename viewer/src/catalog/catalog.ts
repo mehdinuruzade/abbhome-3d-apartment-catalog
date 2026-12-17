@@ -3,6 +3,7 @@ import type {
 } from "./types";
 import { applyProperty, fetchProperties, linkProperties, type AbbProperty, type AbbSource } from "./abb";
 import { ABB } from "../config";
+import { fetchRetry } from "../net";
 
 /** Everything the viewer needs, with lookups by ID. Apartments can come from
  *  apartments.json today and from the back-office API later: only the
@@ -149,7 +150,7 @@ export async function refreshSales(catalog: Catalog, api: string | null): Promis
 }
 
 async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  const res = await fetchRetry(url);
   if (!res.ok) throw new Error(`Could not load ${url} (${res.status})`);
   return (await res.json()) as T;
 }

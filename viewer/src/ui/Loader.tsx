@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
+import { fetchRetry } from "../net";
 
 type Download = { progress: number | null; url: string | null };
 interface Entry { state: Download; listeners: Set<(s: Download) => void>; abort: AbortController; blobUrl: string | null; users: number }
@@ -19,7 +20,7 @@ export function prefetchModel(url: string): Entry {
   };
   (async () => {
     try {
-      const res = await fetch(url, { signal: entry.abort.signal });
+      const res = await fetchRetry(url, { signal: entry.abort.signal });
       if (!res.ok || !res.body) throw new Error(String(res.status));
       const total = Number(res.headers.get("content-length")) || 0;
       const reader = res.body.getReader();

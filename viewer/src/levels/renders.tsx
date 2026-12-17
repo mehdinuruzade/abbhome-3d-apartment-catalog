@@ -4,6 +4,7 @@ import type { Apartment } from "../catalog/types";
 import { useLang } from "../i18n";
 import { asset } from "../assetBase";
 import "./renders.css";
+import { fetchRetry } from "../net";
 
 // The Blender renders inside the catalog (web/levels/, packed by
 // blender/package_levels.py): the furnished plan of one apartment, and the
@@ -23,7 +24,7 @@ export const levelUrl = (file: string) => asset(`levels/${file}`);
 export const masterplanImage = () => levelUrl("masterplan.webp");
 
 let cache: Promise<LevelsFile | null> | null = null;
-const loadLevels = () => (cache ??= fetch(levelUrl("levels.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+const loadLevels = () => (cache ??= fetchRetry(levelUrl("levels.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null));
 
 /** The renders' data: undefined while loading, null when there are none. */
 export function useLevels(): LevelsFile | null | undefined {

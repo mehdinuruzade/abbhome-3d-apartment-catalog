@@ -4,6 +4,7 @@ import {
   TextureLoader, Vector2, Vector3, Vector4, type WebGLProgramParametersWithUniforms,
 } from "three";
 import { worldVaryings } from "./surfaces";
+import { fetchRetry } from "../net";
 
 // The day's light, baked in Blender (blender/bake_light.py, files in web/light/)
 // instead of a live shadow map: the sun no longer moves, so its shadows and the
@@ -85,7 +86,7 @@ function mapTexture(t: Texture, mipmaps = true, atlas = false) {
 export function loadBaked() {
   if (started) return;
   started = true;
-  fetch(url("light.json")).then((r) => r.json()).then((meta: {
+  fetchRetry(url("light.json")).then((r) => r.json()).then((meta: {
     sun: [number, number, number];
     ground: { centre: [number, number]; half: number };
     height: { centre: [number, number]; half: number; range: number };

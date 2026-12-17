@@ -1,3 +1,4 @@
+import "./retry";             // three's loaders try a dropped request again (before anything loads)
 import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ElementRef } from "react";
 import type CameraControlsImpl from "camera-controls";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
@@ -31,6 +32,7 @@ import { speckle, windowAtlas, WINDOW_COLS, WINDOW_ROWS } from "./textures";
 import { GROUND_URL, LOW_POWER } from "./assets";
 import { bakeLight } from "./baked";
 import { BakedLight } from "./BakedLight";
+import { Reflections, reflect } from "./reflections";
 import type { CameraCommands, CameraPreset, Hover, PickKind, PointerInfo } from "./shared";
 
 // The interface's types and camera names live in ./shared (free of three.js,
@@ -85,6 +87,10 @@ const SITE_MATERIALS = new Set([
 const CUT_HEIGHT = 1.2;
 const PLATE = 0.12;
 
+// Drawing pixels per CSS pixel, by step (see `step` below). Phones and weak
+// computers start lower: their screens are dense and their GPUs small.
+const RESOLUTION = LOW_POWER ? [1.25, 1] : [2, 1.5, 1];
+
 // Screen-space AO and SMAA only on request (`?fx=1`): the day's light and
 // occlusion are baked (baked.ts), and the canvas's own antialiasing is cheaper.
 const EFFECTS = !LOW_POWER && new URLSearchParams(location.search).get("fx") === "1";
@@ -113,8 +119,12 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
     return { tower: selected!.tower, box: [x0 - 0.02, y0 - 0.02, z - 0.05, x1 + 0.02, y1 + 0.02, z + 2.85] as Box };
   }, [walking, catalog, selected]);
   const ground = toWorld(catalog.centre[0], catalog.centre[1], 0.03);
-  // The frame rate fell and stayed low: one pixel per CSS pixel and no post effects from then on.
-  const [slow, setSlow] = useState(false);
+  // Resolution: as sharp as the screen up to RESOLUTION[0] (2 drawing pixels per
+  // CSS pixel on a capable device, so Retina screens are crisp), one step down
+  // each time the frame rate falls and stays low, never back up (no flicker
+  // between sizes). At the last step: one pixel per CSS pixel and no post effects.
+  const [step, setStep] = useState(0);
+  const slow = step === RESOLUTION.length - 1 && RESOLUTION.length > 1;
   const clearings = useMemo(() => landmarkClearings(catalog.landmarks), [catalog]);
   return (
     <Canvas
@@ -122,9 +132,8 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
       // Drawn only when something changes (the camera, a selection, a texture arriving): an idle catalog costs nothing.
       frameloop="demand"
       camera={{ fov: 38, near: 0.5, far: 6000 }}
-      // Fewer pixels than the screen has where it has many: sharp enough, a lot less to shade.
-      // If the frame rate still drops, the resolution steps down (PerformanceMonitor below).
-      dpr={slow ? 1 : LOW_POWER ? [1, 1.25] : [1, 1.5]}
+      // The screen's own density, capped by the current step (never more than the screen has).
+      dpr={[1, RESOLUTION[step]]}
       onCreated={({ gl, scene, get }) => {
         if (import.meta.env.DEV) Object.assign(window, { __scene: scene, __three: get });   // for debugging in the console
         gl.localClippingEnabled = true;
@@ -136,9 +145,10 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
       <color attach="background" args={[props.time === "night" ? "#0b111c" : "#a9c3dc"]} />
       {/* Ambient occlusion and antialiasing; phones and tablets go without (`?fx=0` turns them off). */}
       <Settle watch={[props.tower, props.floor, props.selected?.id, props.time, props.inside, props.finish, props.hover, props.highlighted, props.salesVersion, slow]} />
-      <PerformanceMonitor onDecline={() => setSlow(true)} flipflops={2} />
+      <PerformanceMonitor onDecline={() => setStep((n) => Math.min(n + 1, RESOLUTION.length - 1))} />
       {EFFECTS && !slow && <PostEffects ao={inside === null} />}
       <Snapshot />
+      <Reflections />
       <Atmosphere site={catalog.site} time={props.time} lowPower={LOW_POWER} study={!!props.sunStudy} />
       <BakedLight night={props.time === "night"} study={!!props.sunStudy}
         cut={clipAt !== null && clipTower ? catalog.towerById.get(clipTower)!.rect as Rect : null} />
@@ -159,8 +169,8 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
         <SiteDressing dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"} />
         <Surroundings dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"}
           clearings={clearings} />
-        {/* Inside, the labels would show through the walls: only out on the balcony. */}
-        <Landmarks catalog={catalog} visible={plateZ === null && (inside === null || inside === "balcony")} />
+        {/* No landmark or street labels in any view from inside the apartment, the balcony included. */}
+        <Landmarks catalog={catalog} visible={plateZ === null && inside === null} />
         {plateZ === null && inside === null && <TowerBadges catalog={catalog} tower={tower} onTower={props.onTower} />}
         {props.sunStudy && <SunPath catalog={catalog} day={props.sunStudy.day} />}
         {props.sunStudy?.highlight && plateZ === null && inside === null && <FacadeSun catalog={catalog} />}
@@ -238,7 +248,7 @@ function dressMaterials(scene: Object3D): MeshStandardMaterial[] {
       addWeathering(mat, [WINDOW_COLS, WINDOW_ROWS]);
       glowing.push(mat);
     } else if (mat.name === "glass") {
-      mat.envMapIntensity = 1.4;
+      reflect(mat, 1.9);        // glass reflects the sky about twice as strongly as stone and paint
       mat.roughness = 0.03;
       addRoomsBehindGlass(mat);
     } else if (DETAILED.has(mat.name)) {

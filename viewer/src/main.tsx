@@ -1,7 +1,7 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { ApartmentCatalog } from "./ApartmentCatalog";
-import { PACKAGE_URL } from "./config";
+import { PACKAGE_URL, SHARED_URL } from "./config";
 import "./styles.css";
 
 // Demo page: the catalog, the POC back office at /admin, and at /host-example
@@ -18,6 +18,6 @@ createRoot(document.getElementById("root")!).render(
     {page.endsWith("/admin") ? <Suspense fallback={null}><AdminApp /></Suspense>
       : page.endsWith("/host-example") ? <Suspense fallback={null}><HostExample /></Suspense>
         : page.endsWith("/levels") ? <Suspense fallback={null}><LevelsViewer /></Suspense>
-          : <ApartmentCatalog dataUrl={PACKAGE_URL} />}
+          : <ApartmentCatalog dataUrl={PACKAGE_URL} sharedUrl={SHARED_URL} />}
   </StrictMode>,
 );

@@ -14,6 +14,7 @@ import { bakeLight } from "./baked";
 import { People, type Person } from "./People";
 import { Streetscape } from "./Streetscape";
 import { NIGHT, worldVaryings } from "./surfaces";
+import { fetchRetry } from "../net";
 
 // The world past the site and the life on it: the far city (below), people on
 // the pavements and the plaza (People.tsx), benches and bins by the street
@@ -149,7 +150,7 @@ function DistantCity() {
   const [data, setData] = useState<{ meta: BackdropMeta; city: CityFile } | null>(null);
   useEffect(() => {
     let live = true;
-    Promise.all([fetch(BACKDROP("backdrop.json")).then((r) => r.json()), fetch(BACKDROP("city.json")).then((r) => r.json())])
+    Promise.all([fetchRetry(BACKDROP("backdrop.json")).then((r) => r.json()), fetchRetry(BACKDROP("city.json")).then((r) => r.json())])
       .then(([meta, city]) => { if (live) setData({ meta, city }); })
       .catch(() => {});
     return () => { live = false; };

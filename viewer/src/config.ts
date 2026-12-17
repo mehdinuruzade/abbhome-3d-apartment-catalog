@@ -11,6 +11,8 @@ export const HOST_SITE = "abbhome.az";
 /** Where the project's package is served from, with a trailing slash (the
  *  folder made by tools/package_project.py). Default: this site's own root. */
 export const PACKAGE_URL: string = env.VITE_PACKAGE_URL ?? "/";
+/** Where the shared kit is served from (the same for every project). Default: with the package. */
+export const SHARED_URL: string = env.VITE_SHARED_URL ?? PACKAGE_URL;
 
 /** Where live statuses and prices come from (GET <API_URL>apartments) and
  *  anonymous analytics go (POST <API_URL>events). If it doesn't answer, the

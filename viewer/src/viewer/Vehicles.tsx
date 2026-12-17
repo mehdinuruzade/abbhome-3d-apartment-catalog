@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "./gltf";
+import { reflect } from "./reflections";
 import {
   AdditiveBlending, BufferGeometry, Color, Float32BufferAttribute, Frustum, InstancedBufferAttribute, InstancedMesh,
   Matrix4, type Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PlaneGeometry, Vector3,
@@ -149,13 +150,14 @@ export function Vehicles({ dressing, night }: { dressing: Dressing; night: boole
   const parts = useMemo(() => ({
     pool: new PlaneGeometry(1, 1),
     paint: new MeshPhysicalMaterial({ roughness: 0.3, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.06 }),
-    glass: new MeshStandardMaterial({ color: "#10161d", roughness: 0.04, metalness: 0.92, envMapIntensity: 1.5 }),
+    glass: new MeshStandardMaterial({ color: "#10161d", roughness: 0.04, metalness: 0.92 }),
     rest: restMaterial(),
     light: new MeshBasicMaterial({
       map: lightPool(), color: "#fff0cf", transparent: true, opacity: 0.38, blending: AdditiveBlending,
       depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -3,
     }),
   }), []);
+  useEffect(() => reflect(parts.glass, 2), [parts]);      // windscreens mirror the sky more than paint does
 
   // Instance slots: per type, and per moving car for the pool of headlight.
   const slots = useMemo(() => {
