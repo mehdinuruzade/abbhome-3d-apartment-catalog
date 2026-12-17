@@ -92,9 +92,10 @@ function merge(spans: [number, number][]): [number, number][] {
   return out;
 }
 
-/** What lies beyond a stretch of a room's edge: another room, the core, a
- *  neighbouring apartment, or the outside. */
-type Beyond = { room: number } | "core" | "unit" | "outside";
+/** What lies beyond a stretch of a room's edge: another room (`depth`: how far
+ *  its rectangle reaches back from the edge), the core, a neighbouring
+ *  apartment, or the outside. */
+type Beyond = { room: number; depth: number } | "core" | "unit" | "outside";
 interface Piece extends Span { room: number; beyond: Beyond }
 
 function roomPieces(apt: Apartment, others: Cell[]): Piece[] {
@@ -107,7 +108,10 @@ function roomPieces(apt: Apartment, others: Cell[]): Piece[] {
           const part = { ...span, from, to };
           const hits: [number, number, Beyond][] = [];
           apt.rooms.forEach((o, j) => {
-            if (j !== i) for (const r of o.rects) { const t = touching(part, r); if (t) hits.push([t[0], t[1], { room: j }]); }
+            if (j !== i) for (const r of o.rects) {
+              const t = touching(part, r);
+              if (t) hits.push([t[0], t[1], { room: j, depth: along(part.side) ? r[3] - r[1] : r[2] - r[0] }]);
+            }
           });
           for (const c of others) {
             const t = touching(part, c.rect);
@@ -132,6 +136,7 @@ const FALLBACK: Record<RoomKind, RoomKind[]> = {
   bathroom: ["bedroom", "living", "kitchen"], hall: [], balcony: [],
 };
 const BALCONY_FROM: RoomKind[] = ["living", "kitchen", "bedroom"];
+const MIN_DEPTH = 0.6;          // metres: a room any shallower is no place for a door to open onto
 
 const cache = new WeakMap<Apartment, Interior>();
 
@@ -174,8 +179,10 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
     blocked.push(sweep(width + 0.05, swing), sweep(0.7, [-swing[0], -swing[1]]));
     return door;
   };
+  // Where a door between rooms i and j can go: not onto a strip of j too
+  // shallow to step into (the plans carry slivers a few centimetres deep).
   const shared = (i: number, j: number) =>
-    pieces.filter((p) => p.room === i && typeof p.beyond === "object" && p.beyond.room === j);
+    pieces.filter((p) => p.room === i && typeof p.beyond === "object" && p.beyond.room === j && p.beyond.depth >= MIN_DEPTH);
   const longest = (list: Piece[], min: number) =>
     list.filter((p) => p.to - p.from >= min).sort((p, q) => q.to - q.from - (p.to - p.from))[0];
 
@@ -187,9 +194,14 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
     addDoor(entrancePiece, Math.min(DOOR_WIDTH.hall, entrancePiece.to - entrancePiece.from - 0.1), true);
   const towards: Point | undefined = entrance && [(entrance.a[0] + entrance.b[0]) / 2, (entrance.a[1] + entrance.b[1]) / 2];
 
+  // With two bathrooms or more, one is the main bedroom's own (en suite) and
+  // opens from it; the others open as usual (below).
+  const ensuite = ensuiteOf(apt, shared, longest);
+
   // Every other room opens off a hallway, or off the room its kind falls back to.
+  const doorOf = new Map<number, Door>();
   apt.rooms.forEach((room, i) => {
-    if (room.kind === "hall" || room.kind === "balcony") return;
+    if (room.kind === "hall" || room.kind === "balcony" || i === ensuite?.bath) return;
     const width = DOOR_WIDTH[room.kind];
     const halls = apt.rooms.flatMap((r, j) => (r.kind === "hall" ? shared(i, j) : []));
     let piece = longest(halls, width + 0.1);
@@ -197,8 +209,14 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
       if (piece) break;
       piece = longest(apt.rooms.flatMap((r, j) => (r.kind === k ? shared(i, j) : [])), width + 0.1);
     }
-    if (piece) addDoor(piece, width, true, towards);
+    if (piece) doorOf.set(i, addDoor(piece, width, true, towards));
   });
+  if (ensuite) {
+    // Near the bedroom's own door, leaving the rest of its walls for the bed and wardrobe.
+    const own = doorOf.get(ensuite.bed);
+    const by: Point | undefined = own ? [(own.a[0] + own.b[0]) / 2, (own.a[1] + own.b[1]) / 2] : towards;
+    addDoor(longest(shared(ensuite.bath, ensuite.bed), DOOR_WIDTH.bathroom + 0.1)!, DOOR_WIDTH.bathroom, true, by);
+  }
   apt.rooms.forEach((room, i) => {
     if (room.kind !== "balcony") return;
     for (const k of BALCONY_FROM) {
@@ -263,6 +281,30 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
 
   const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked).all();
   return { walls: cutWalls, doors: doors.map(({ a, b, hinge, swing, width }) => ({ a, b, hinge, swing, width })), items };
+}
+
+/** In an apartment with two bathrooms or more, the bathroom that belongs to a
+ *  bedroom and opens only from it: the largest bedroom first (the main one),
+ *  then the others; of the bathrooms sharing a wall with it, one that has no
+ *  way to the hallway first, then the smaller. Only while another bathroom
+ *  still opens off the hallway, living room or kitchen, so nobody has to go
+ *  through a bedroom to reach one. Null when no bathroom qualifies. */
+function ensuiteOf(apt: Apartment, shared: (i: number, j: number) => Piece[],
+  longest: (list: Piece[], min: number) => Piece | undefined): { bath: number; bed: number } | null {
+  const of = (kind: RoomKind) => apt.rooms.flatMap((r, i) => (r.kind === kind ? [i] : []));
+  const baths = of("bathroom");
+  if (baths.length < 2) return null;
+  const min = DOOR_WIDTH.bathroom + 0.1;
+  const reachable = (b: number) => (["hall", "living", "kitchen"] as RoomKind[])
+    .some((k) => of(k).some((j) => longest(shared(b, j), min)));
+  const beds = of("bedroom").sort((p, q) => apt.rooms[q].area_m2 - apt.rooms[p].area_m2);
+  for (const bed of beds) {
+    const options = baths
+      .filter((b) => longest(shared(b, bed), min) && baths.some((o) => o !== b && reachable(o)))
+      .sort((p, q) => Number(reachable(p)) - Number(reachable(q)) || apt.rooms[p].area_m2 - apt.rooms[q].area_m2);
+    if (options.length) return { bath: options[0], bed };
+  }
+  return null;
 }
 
 // ------------------------------------------------------------- furniture --

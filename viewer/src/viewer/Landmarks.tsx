@@ -1,7 +1,7 @@
-import { useMemo, useRef, type CSSProperties, type RefObject } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
-import { Box3, DoubleSide, ExtrudeGeometry, Ray, Shape, ShapeGeometry, Vector2, Vector3, type Camera } from "three";
+import { Box3, DoubleSide, ExtrudeGeometry, Ray, Shape, ShapeGeometry, Vector2, Vector3, type Camera, type WebGLRenderer } from "three";
 import type { Catalog } from "../catalog/catalog";
 import type { Landmark, LandmarksFile } from "../catalog/types";
 import { toWorld } from "./coords";
@@ -58,6 +58,8 @@ export function Landmarks({ catalog, visible }: { catalog: Catalog; visible: boo
   // The towers in world coordinates (cores and landings included), for hiding labels behind them.
   TOWERS.splice(0, TOWERS.length, ...catalog.towers.map(({ rect: [x0, y0, x1, y1] }) =>
     new Box3(new Vector3(x0, 0, -(y1 + 2.2)), new Vector3(x1, 54, -(y0 - 2.2)))));
+  // Where the interface lies over the scene, read once a frame before the labels look.
+  useFrame(({ gl }) => { if (visible) readInterface(gl); }, -1);
   if (!data) return null;
   return (
     <group visible={visible}>
@@ -90,7 +92,7 @@ function LandmarkMarker({ landmark: l, show }: { landmark: Placed; show: boolean
   const t = useT();
   const lang = useLang();
   const anchor = useMemo(() => toWorld(x, y, l.roof + POLE), [x, y, l.roof]);
-  useTowerOcclusion(card, anchor);
+  useTowerOcclusion(card, anchor, lang);
   return (
     <>
       {geometry && (
@@ -142,10 +144,53 @@ function behindTower(camera: Camera, point: Vector3) {
     ray.intersectBox(box, hit) !== null && hit.distanceTo(camera.position) < far - 0.5);
 }
 
-/** Fades the element out while the tower hides its anchor. */
-function useTowerOcclusion(ref: RefObject<HTMLElement>, anchor: Vector3) {
+// The interface over the scene (panels, the hint, the tap card) in screen
+// pixels, and the canvas's own place on the page: a label never sits on them.
+const UI: [number, number, number, number][] = [];
+const CANVAS = { left: 0, top: 0, width: 1, height: 1 };
+const PAD = 6;
+function readInterface(gl: WebGLRenderer) {
+  const c = gl.domElement.getBoundingClientRect();
+  Object.assign(CANVAS, { left: c.left, top: c.top, width: c.width || 1, height: c.height || 1 });
+  UI.length = 0;
+  const root = gl.domElement.closest(".catalog") ?? document;
+  root.querySelectorAll<HTMLElement>(".panel, .hint, .tooltip").forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || (el.checkVisibility && !el.checkVisibility({ visibilityProperty: true }))) return;
+    UI.push([r.left - PAD, r.top - PAD, r.right + PAD, r.bottom + PAD]);
+  });
+}
+
+const projected = new Vector3();
+/** The anchor's place on the page, in CSS pixels. */
+function onScreen(camera: Camera, anchor: Vector3): [number, number] | null {
+  projected.copy(anchor).project(camera);
+  if (projected.z > 1) return null;                  // behind the camera
+  return [CANVAS.left + ((projected.x + 1) / 2) * CANVAS.width, CANVAS.top + ((1 - projected.y) / 2) * CANVAS.height];
+}
+const overInterface = (l: number, t: number, r: number, b: number) =>
+  UI.some(([ul, ut, ur, ub]) => l < ur && r > ul && t < ub && b > ut);
+
+/** The element's size, measured once (and again when its text changes with the language). */
+function useSize(ref: RefObject<HTMLElement>, key: unknown) {
+  const size = useRef<[number, number]>([0, 0]);
+  useEffect(() => { size.current = [0, 0]; }, [key]);
+  return () => {
+    if (!size.current[0] && ref.current) size.current = [ref.current.offsetWidth, ref.current.offsetHeight];
+    return size.current;
+  };
+}
+
+/** Fades the card out while the tower hides its anchor or while it would sit on
+ *  the interface. The card stands centred above its anchor (.landmark-label). */
+function useTowerOcclusion(ref: RefObject<HTMLElement>, anchor: Vector3, key: unknown) {
+  const size = useSize(ref, key);
   useFrame(({ camera }) => {
-    if (ref.current) ref.current.style.opacity = behindTower(camera, anchor) ? "0" : "1";
+    if (!ref.current) return;
+    const at = onScreen(camera, anchor);
+    const [w, h] = at ? size() : [0, 0];          // measured only when on screen (hidden ones measure 0)
+    const covered = !!at && overInterface(at[0] - w / 2, at[1] - h - 6, at[0] + w / 2, at[1] - 6);
+    ref.current.style.opacity = covered || behindTower(camera, anchor) ? "0" : "1";
   });
 }
 
@@ -163,15 +208,21 @@ function StreetName({ name, x, y, angle }: { name: string; x: number; y: number;
   }, [x, y, angle]);
   const p = useMemo(() => [new Vector3(), new Vector3()], []);
   const anchor = useMemo(() => toWorld(x, y, 0.3), [x, y]);
+  const measure = useSize(ref, name);
   useFrame(({ camera, size }) => {
     if (!ref.current) return;
-    ref.current.style.opacity = behindTower(camera, anchor) ? "0" : "1";
     p[0].copy(ends[0]).project(camera);
     p[1].copy(ends[1]).project(camera);
     let deg = (Math.atan2(-(p[1].y - p[0].y) * size.height, (p[1].x - p[0].x) * size.width) * 180) / Math.PI;
     if (deg > 90) deg -= 180;
     if (deg < -90) deg += 180;
     ref.current.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+    // The turned plate's box, centred on its anchor.
+    const at = onScreen(camera, anchor);
+    const [w, h] = at ? measure() : [0, 0];       // measured only when on screen (hidden ones measure 0)
+    const a = (deg * Math.PI) / 180, bw = Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a)), bh = Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a));
+    const covered = !!at && overInterface(at[0] - bw / 2, at[1] - bh / 2, at[0] + bw / 2, at[1] + bh / 2);
+    ref.current.style.opacity = covered || behindTower(camera, anchor) ? "0" : "1";
   });
   return (
     <Html position={[x, y, 0.3]} center zIndexRange={[17, 0]} style={{ pointerEvents: "none" }}>

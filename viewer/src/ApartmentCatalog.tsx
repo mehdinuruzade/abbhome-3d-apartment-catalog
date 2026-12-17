@@ -71,6 +71,9 @@ const Brochure = lazy(importRetry(() => import("./ui/Brochure")));
 const loadScene = importRetry(() => import("./viewer/BuildingViewer"));
 const BuildingViewer = lazy(() => loadScene().then((m) => ({ default: m.BuildingViewer })));
 
+/** Which build of an apartment's inside is ready: standing in a room, or the dollhouse. */
+const readyKey = (id: string, m: InsideMode) => `${id}:${m === "dollhouse" ? "doll" : "walk"}`;
+
 /** The interactive catalog: drop this into a page that gives it a size. A
  *  loading screen covers it until the model is in the scene. With
  *  `?brochure=<id>` in the address it shows that apartment's printable page. */
@@ -250,6 +253,45 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   }, [setInsideParam]);
   const insideRef = useRef(inside);
   insideRef.current = inside;
+
+  // ---- the step inside, without a freeze. Building an apartment's inside
+  // (geometry, pictures, shaders) is heavy on a phone: it is built hidden
+  // while the apartment's panel is open, then shown at once. A step in before
+  // it is ready waits for it, the button showing so, and further taps do nothing.
+  const [prepareId, setPrepareId] = useState<string | null>(null);
+  // What is built and ready: "<apartment id>:walk" (standing in a room) or ":doll" (the dollhouse).
+  const [readyId, setReadyId] = useState<string | null>(null);
+  const [opening, setOpening] = useState<{ id: string; mode: InsideMode } | null>(null);
+  useEffect(() => {
+    if (!selected || !selected.rooms.length || GPU === "none") return;
+    if (inside !== null) { setPrepareId(selected.id); return; }       // kept ready to step back in
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) return;
+    // Once the camera has settled on the apartment and the visitor is reading.
+    const id = setTimeout(() => setPrepareId(selected.id), 1200);
+    return () => clearTimeout(id);
+  }, [selected?.id, inside !== null]);
+  const onInsideReady = useCallback((id: string, walk: boolean) => setReadyId(`${id}:${walk ? "walk" : "doll"}`), []);
+  const enterInside = useCallback((apt: Apartment, m: InsideMode) => {
+    // Nothing is built ahead without a graphics card: step straight in, as before.
+    if (insideRef.current !== null || GPU === "none" || readyId === readyKey(apt.id, m)) {
+      setOpening(null);                          // any step still waiting gives way to this one
+      setInside(m);
+    } else setOpening((o) => o ?? { id: apt.id, mode: m });
+  }, [readyId, setInside]);
+  useEffect(() => {
+    if (!opening) return;
+    if (selected?.id !== opening.id) { setOpening(null); return; }
+    const go = () => { setOpening(null); setInside(opening.mode); };
+    if (readyId === readyKey(opening.id, opening.mode)) { go(); return; }
+    const id = setTimeout(go, 12000);            // never stuck: past this, step in as before
+    return () => clearTimeout(id);
+  }, [opening, readyId, selected?.id, setInside]);
+  const prepareInside: InsideMode | null = !selected || inside !== null || GPU === "none" ? null
+    : opening?.id === selected.id ? opening.mode : prepareId === selected.id ? "dollhouse" : null;
+  // Nothing built hidden (and nothing shown): nothing is ready.
+  const warmGone = prepareInside === null && inside === null;
+  useEffect(() => { if (warmGone) setReadyId(null); }, [warmGone]);
   // The tower in focus; a floor view needs one (the selected apartment's, else tower A).
   const tower = catalog.towerById.has(towerParam ?? "") ? towerParam
     : floorParam ? selected?.tower ?? catalog.towers[0].id : null;
@@ -266,6 +308,17 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // The availability grid (opened to pick an apartment to look inside, or not), and the Location module.
   const [grid, setGrid] = useState<null | "browse" | "inside">(null);
   const [locating, setLocating] = useState(false);
+  // A step inside still waiting is called off when the visitor turns to
+  // something else meanwhile (the floor, another tower, the map, the grid, the
+  // Apply flow, a comparison): it would otherwise pull them in later. Turning
+  // the camera is not something else (it only clears a camera preset).
+  const elsewhere = `${floorParam}|${towerParam}|${locating}|${grid}|${applying?.id ?? ""}|${comparing}`;
+  const askedFrom = useRef<string | null>(null);
+  useEffect(() => {
+    if (!opening) { askedFrom.current = null; return; }
+    if (askedFrom.current === null) askedFrom.current = elsewhere;     // as it stood when the step was asked for
+    else if (askedFrom.current !== elsewhere) setOpening(null);
+  }, [opening, elsewhere]);
 
   // ---- sales: enquiries, the brochure, and what the visitor does (analytics)
   // Apply: in an iframe the host page takes over at once; otherwise the Apply
@@ -508,7 +561,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
       setGrid("browse");
     } else if (m === "inside") {
       // Into the open apartment; without one, the grid to choose it from.
-      if (selected && selected.rooms.length) setInside(inside ?? "dollhouse");
+      if (selected && selected.rooms.length) enterInside(selected, inside ?? "dollhouse");
       else setGrid("inside");
     } else {
       setInside(null);
@@ -520,7 +573,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     setGrid(null);
     leaveLocation();
     select(apt);
-    if (toInside && apt.rooms.length) setInside("dollhouse");
+    if (toInside && apt.rooms.length) enterInside(apt, "dollhouse");
   };
   const matchingIds = useMemo(() => (filtering ? new Set(matching.map((a) => a.id)) : null), [filtering, matching]);
 
@@ -547,6 +600,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
           sunStudy={null} onTower={focusTower} camera={camera}
           inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
+          prepareInside={prepareInside} onInsideReady={onInsideReady}
           poster={levels && inside === null ? masterplanImage() : null}
         />
         </Boundary>
@@ -587,7 +641,8 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
         <DetailsPanel
           catalog={catalog} apt={selected} inFloorView={floor === selected.floor && tower === selected.tower}
           onClose={() => setSelectedId(null)} onShowFloor={showFloor} onEnquire={enquire} onSelect={select}
-          onInside={setInside} onBrochure={openBrochure}
+          onInside={(m) => enterInside(selected, m)} opening={opening?.id === selected.id ? opening.mode : null}
+          onBrochure={openBrochure}
         />
       )}
       {applying && (

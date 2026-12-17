@@ -1,7 +1,10 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ContactShadows, Html, Line } from "@react-three/drei";
 import { useThree, type ThreeEvent } from "@react-three/fiber";
-import { PMREMGenerator, type Texture, type WebGLRenderer } from "three";
+import {
+  type Camera, type Group, type Material, Mesh, MeshBasicMaterial, Plane, PlaneGeometry, PMREMGenerator, Scene, type Texture,
+  Vector3, WebGLRenderTarget, type WebGLRenderer,
+} from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { cellsOf, roomAnchor, type Catalog } from "../catalog/catalog";
 import { interiorOf, itemRect, type Rect } from "../catalog/interior";
@@ -126,20 +129,39 @@ interface Props {
   night: boolean;
   /** Stand in a room (a click on its floor, its label or a doorway marker). */
   onRoom: (room: number) => void;
+  /** Built but not shown yet: its pictures go to the graphics card and its
+   *  shaders compile a little at a time, then `onReady` (with `walk`: built
+   *  for standing in a room, else for the dollhouse). Shown later by the same
+   *  element, so the step inside costs no freeze. */
+  hidden?: boolean;
+  onReady?: (walk: boolean) => void;
+  /** The building's meshes that get cut open while inside (their materials' cut
+   *  shaders are compiled ahead too). */
+  cut?: (mesh: Mesh) => boolean;
 }
 
 /** The apartment's interior at full height (interiorBuild.ts) in its finish
  *  (interiorMaterials.ts), lit by its windows and lamps (roomLight.ts); a
  *  ceiling when stood in, labels on the floors in the dollhouse, and doorway
  *  markers to the next rooms. */
-export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: Props) {
+export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hidden = false, onReady, cut }: Props) {
   const t = useT();
   const top = floorTop(catalog, apt);
   const walk = mode !== "dollhouse";
   const here = typeof mode === "number" ? mode : mode === "balcony" ? balconyOf(apt) : -1;
 
-  const built = useMemo(() => buildInterior(catalog, apt, top, walk), [catalog, apt, top, walk]);
-  useEffect(() => () => built.geoms.forEach((g) => g.dispose()), [built]);
+  // Both builds (seen from above, and stood in, with ceilings) are kept once made: stepping
+  // between a room and the dollhouse doesn't build either again.
+  const builds = useRef(new Map<boolean, BuiltInterior>());
+  const built = useMemo(() => {
+    let b = builds.current.get(walk);
+    if (!b) builds.current.set(walk, (b = buildInterior(catalog, apt, top, walk)));
+    return b;
+  }, [catalog, apt, top, walk]);
+  useEffect(() => () => {
+    builds.current.forEach((b) => b.geoms.forEach((g) => g.dispose()));
+    builds.current.clear();
+  }, [catalog, apt, top]);
   // Reflections of a plain white room rather than the sky, which would tint every gloss blue indoors.
   const gl = useThree((s) => s.gl);
   const env = useMemo(() => roomEnvironment(gl), [gl]);
@@ -177,21 +199,45 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: P
   const shadowAt = toWorld((bx0 + bx1) / 2, (by0 + by1) / 2, top + 0.016);
   const doors = useMemo(() => doorways(catalog, apt), [catalog, apt]);
 
+  // Hidden: get everything onto the graphics card in small steps, then say so.
+  const root = useRef<Group>(null!);
+  const [kitIn, setKitIn] = useState(false);
+  const kitArrived = useCallback(() => setKitIn(true), []);
+  const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
+  const ready = useRef(onReady);
+  ready.current = onReady;
+  const cutRef = useRef(cut);
+  cutRef.current = cut;
+  useEffect(() => {
+    if (!hidden) return;
+    let live = true;
+    // The furniture arrives on its own; past a few seconds, go on without waiting for it.
+    const wait = kitIn ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, 6000));
+    wait.then(() => (live ? warmUp(gl, camera, scene, root.current, () => live, cutRef.current, walk) : undefined)).then(() => {
+      if (live) ready.current?.(walk);
+    });
+    return () => { live = false; };
+  }, [hidden, kitIn, built, materials, gl, camera, scene, walk]);
+
   return (
     <>
-      {[...built.geoms.entries()].map(([mat, geometry]) => (
-        <mesh key={`${mat}-${geometry.uuid}`} geometry={geometry} material={materials[mat]}
-          castShadow={!SEE_THROUGH.has(mat) && !FLOOR_MATS.has(mat)} receiveShadow
-          onClick={FLOOR_MATS.has(mat) ? onFloor : undefined} />
-      ))}
-      <Suspense fallback={null}>
-        <Boundary retries={2} fallback={() => null} onRetry={() => useGLTF.clear(KIT_URL())}>
-          <Suspense fallback={null}>
-            <FurnitureKit placements={built.kit} envIntensity={envIntensity} own={materials} env={env} night={night} />
-          </Suspense>
-        </Boundary>
-      </Suspense>
-      {!walk && (
+      <group ref={root} visible={!hidden}>
+        {[...built.geoms.entries()].map(([mat, geometry]) => (
+          <mesh key={`${mat}-${geometry.uuid}`} geometry={geometry} material={materials[mat]}
+            castShadow={!SEE_THROUGH.has(mat) && !FLOOR_MATS.has(mat)} receiveShadow
+            onClick={FLOOR_MATS.has(mat) && !hidden ? onFloor : undefined} />
+        ))}
+        <Suspense fallback={null}>
+          <Boundary retries={2} fallback={() => null} onRetry={() => useGLTF.clear(KIT_URL())}>
+            <Suspense fallback={null}>
+              <FurnitureKit placements={built.kit} envIntensity={envIntensity} own={materials} env={env} night={night} />
+              <Mounted onMount={kitArrived} />
+            </Suspense>
+          </Boundary>
+        </Suspense>
+      </group>
+      {!hidden && !walk && (
         <>
           <mesh position={[(tower.rect[0] + tower.rect[2]) / 2, (tower.rect[1] + tower.rect[3]) / 2, top - 0.2]} receiveShadow>
             <boxGeometry args={[tower.rect[2] - tower.rect[0] + 0.3, tower.rect[3] - tower.rect[1] + 0.3, 0.36]} />
@@ -210,7 +256,7 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: P
           })}
         </>
       )}
-      {walk && doors.filter((d) => d.rooms.includes(here) && d.rooms.every((r) => r >= 0)).map((d, k) => {
+      {!hidden && walk && doors.filter((d) => d.rooms.includes(here) && d.rooms.every((r) => r >= 0)).map((d, k) => {
         const to = d.rooms[0] === here ? d.rooms[1] : d.rooms[0];
         return (
           <Html key={k} position={[d.mid[0], d.mid[1], top + 1.0]} center zIndexRange={[20, 0]}>
@@ -221,12 +267,120 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom }: P
         );
       })}
       {/* Soft shadows under the furniture, drawn once; the group undoes the building rotation. */}
-      <group rotation={[Math.PI / 2, 0, 0]}>
-        <ContactShadows key={`${apt.id}-${walk}`} frames={1} position={shadowAt.toArray()} scale={[bx1 - bx0 + 1, by1 - by0 + 1]}
-          resolution={1024} far={0.9} blur={1.6} opacity={0.55} color="#2a2219" />
-      </group>
+      {!hidden && (
+        <group rotation={[Math.PI / 2, 0, 0]}>
+          <ContactShadows key={`${apt.id}-${walk}`} frames={1} position={shadowAt.toArray()} scale={[bx1 - bx0 + 1, by1 - by0 + 1]}
+            resolution={1024} far={0.9} blur={1.6} opacity={0.55} color="#2a2219" />
+        </group>
+      )}
     </>
   );
+}
+
+/** Calls `onMount` once it is committed: inside a Suspense, once everything beside it has loaded. */
+function Mounted({ onMount }: { onMount: () => void }) {
+  useEffect(() => onMount(), [onMount]);
+  return null;
+}
+
+/** A moment the page has nothing else to do (or the next turn, where there is no idle callback). */
+const idle = () => new Promise<IdleDeadline | null>((r) => {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(r, { timeout: 250 });
+  else setTimeout(() => r(null), 16);
+});
+const TEXTURE_KEYS = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap", "alphaMap", "bumpMap",
+  "clearcoatNormalMap", "sheenColorMap", "sheenRoughnessMap", "specularIntensityMap"] as const;
+const EMPTY = new Scene();
+let RESET: WebGLRenderTarget | null = null;
+// Something drawn with N clipping planes leaves the renderer set up for N:
+// shaders compiled next get N planes too.
+const CLIP = new Mesh(new PlaneGeometry(0.001, 0.001), new MeshBasicMaterial());
+CLIP.frustumCulled = false;
+const CLIP_SCENE = new Scene().add(CLIP);
+
+/** Gets a hidden group ready to show without a stall: its pictures uploaded
+ *  one per idle moment (each waits for its file), then its shaders compiled a
+ *  few per idle moment, then a wait (without blocking) for the driver to finish
+ *  linking them. The first frame that shows it then has nothing left to do. */
+async function warmUp(gl: WebGLRenderer, camera: Camera, scene: Scene, root: Group, live: () => boolean,
+  cut: ((mesh: Mesh) => boolean) | undefined, walk: boolean) {
+  const meshes = new Map<Material, Mesh>();
+  root.traverse((o) => {
+    if (o instanceof Mesh && !Array.isArray(o.material) && !meshes.has(o.material)) meshes.set(o.material, o);
+  });
+  const textures = new Set<Texture>();
+  for (const m of meshes.keys()) {
+    for (const k of TEXTURE_KEYS) {
+      const t = (m as unknown as Record<string, Texture | null | undefined>)[k];
+      if (t?.isTexture) textures.add(t);
+    }
+  }
+  for (const t of textures) {
+    // Its picture may still be on its way: look again at each idle moment, for up to 8 s.
+    for (let n = 0; n < 60 && !t.image; n++) {
+      await new Promise((r) => setTimeout(r, 130));
+      if (!live()) return;
+    }
+    await idle();
+    if (!live()) return;
+    if (t.image) gl.initTexture(t);
+  }
+  // Shaders: the program a material gets depends on the clipping planes of the
+  // last thing drawn, so start each batch from none (an empty scene, drawn off screen).
+  RESET ??= new WebGLRenderTarget(1, 1);
+  const reset = () => {
+    const prior = gl.getRenderTarget();
+    gl.setRenderTarget(RESET);
+    gl.render(EMPTY, camera);
+    gl.setRenderTarget(prior);
+  };
+  const list = [...meshes.values()];
+  for (let i = 0; i < list.length;) {
+    const deadline = await idle();
+    if (!live()) return;
+    reset();
+    do gl.compile(list[i++], camera, scene);
+    while (i < list.length && deadline !== null && deadline.timeRemaining() > 6);
+  }
+  // The tower's materials as they are drawn while inside: cut at the floor
+  // (the dollhouse; one plane), or round the apartment (standing in it; six, intersected).
+  if (cut) {
+    const tower = new Map<Material, Mesh>();
+    scene.traverse((o) => {
+      if (o instanceof Mesh && !Array.isArray(o.material) && !tower.has(o.material) && cut(o)) tower.set(o.material, o);
+    });
+    const clip = CLIP.material;
+    clip.clippingPlanes = walk ? Array.from({ length: 6 }, () => new Plane(new Vector3(0, -1, 0), 1e6)) : [new Plane(new Vector3(0, -1, 0), 1e6)];
+    clip.clipIntersection = walk;
+    const set = () => {
+      const prior = gl.getRenderTarget();
+      gl.setRenderTarget(RESET);
+      gl.render(CLIP_SCENE, camera);
+      gl.setRenderTarget(prior);
+    };
+    const meshesCut = [...tower.values()];
+    for (let i = 0; i < meshesCut.length;) {
+      const deadline = await idle();
+      if (!live()) return;
+      set();
+      do gl.compile(meshesCut[i++], camera, scene);
+      while (i < meshesCut.length && deadline !== null && deadline.timeRemaining() > 6);
+    }
+  }
+  if (!live()) return;
+  reset();
+  // Then wait, without blocking, for the driver to finish linking them. Not
+  // compileAsync: it throws if the group is taken down meanwhile (its
+  // materials disposed), and can't be told to stop.
+  const linking = [...gl.compile(root, camera, scene)];
+  for (let n = 0; n < 300 && live(); n++) {
+    const pending = linking.some((m) => {
+      const program = (gl.properties.get(m) as { currentProgram?: { isReady(): boolean } }).currentProgram;
+      return program !== undefined && !program.isReady();
+    });
+    if (!pending) return;
+    await new Promise((r) => setTimeout(r, 16));
+  }
 }
 
 let ENV: Texture | null = null;

@@ -1,5 +1,5 @@
 import "./retry";             // three's loaders try a dropped request again (before anything loads)
-import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ElementRef } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ElementRef } from "react";
 import type CameraControlsImpl from "camera-controls";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { CameraControls, ContactShadows, Html, Line, PerformanceMonitor } from "@react-three/drei";
@@ -66,6 +66,12 @@ export interface BuildingViewerProps {
   inside: InsideMode | null;
   finish: Finish;
   onInsideRoom: (room: number) => void;
+  /** Build the selected apartment's inside in this mode without showing it yet
+   *  (its pictures and shaders go to the graphics card a little at a time), then
+   *  `onInsideReady` with its id and whether it was built for standing in a
+   *  room (`walk`) or for the dollhouse; showing it later costs no freeze. */
+  prepareInside?: InsideMode | null;
+  onInsideReady?: (aptId: string, walk: boolean) => void;
   /** Goes up when live statuses or prices change (they change on the apartments in place). */
   salesVersion?: number;
   /** The model is loaded and in the scene. */
@@ -126,6 +132,13 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
   const [step, setStep] = useState(0);
   const slow = step === RESOLUTION.length - 1 && RESOLUTION.length > 1;
   const clearings = useMemo(() => landmarkClearings(catalog.landmarks), [catalog]);
+  const selectedId = selected?.id ?? null;
+  const onInsideReady = props.onInsideReady;
+  const readyInside = useCallback((walk: boolean) => { if (selectedId) onInsideReady?.(selectedId, walk); }, [selectedId, onInsideReady]);
+  // The meshes Building cuts open while inside: the apartment's tower, the site's surfaces apart.
+  const cutTower = selected?.tower ?? null;
+  const cutWhileInside = useCallback((m: Mesh) => towerOf(m) === cutTower && !SITE_MATERIALS.has((m.material as Material).name),
+    [cutTower]);
   return (
     <Canvas
       // No shadow map: shadows are baked (BakedLight).
@@ -174,12 +187,15 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
         {plateZ === null && inside === null && <TowerBadges catalog={catalog} tower={tower} onTower={props.onTower} />}
         {props.sunStudy && <SunPath catalog={catalog} day={props.sunStudy.day} />}
         {props.sunStudy?.highlight && plateZ === null && inside === null && <FacadeSun catalog={catalog} />}
-        {inside !== null
-          ? <ApartmentInside catalog={catalog} apt={selected!} mode={inside} finish={props.finish}
-            night={props.time === "night"} onRoom={props.onInsideRoom} />
-          : plateZ === null
-            ? <FacadeLayer {...props} />
-            : <FloorLayer key={`${tower}-${floor}`} {...props} tower={tower!} plateZ={plateZ} />}
+        {/* The inside: shown, or built hidden ahead of the step in (the same element then shows it). */}
+        {selected && (inside !== null || props.prepareInside) && (
+          <ApartmentInside key={selected.id} catalog={catalog} apt={selected} mode={inside ?? props.prepareInside!}
+            finish={props.finish} night={props.time === "night"} onRoom={props.onInsideRoom}
+            hidden={inside === null} onReady={readyInside} cut={cutWhileInside} />
+        )}
+        {inside === null && (plateZ === null
+          ? <FacadeLayer {...props} />
+          : <FloorLayer key={`${tower}-${floor}`} {...props} tower={tower!} plateZ={plateZ} />)}
       </group>
     </Canvas>
   );

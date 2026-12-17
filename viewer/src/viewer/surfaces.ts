@@ -69,7 +69,9 @@ export const DETAILED = new Set(Object.keys(DETAIL));
 export function addSurfaceDetail(mat: MeshStandardMaterial) {
   const detail = DETAIL[mat.name];
   // At night, uplighters on the slab under each tower's two-storey crown wash
-  // its stone and wood with warm light, brightest at the foot of each pier.
+  // its stone and wood with warm light: one fitting at the foot of each pier,
+  // its beam a scallop that widens and fades as it climbs, so the crown glows
+  // at its foot and darkens towards the roof instead of going flat white.
   const wash = mat.name === "stone" || mat.name === "wood" || mat.name === "wood_dark";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = NIGHT;
@@ -81,10 +83,12 @@ export function addSurfaceDetail(mat: MeshStandardMaterial) {
         ${detail}`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         ${wash ? `if (uNight > 0.0 && abs(vWorldNormal.y) < 0.3) {
-          float y = vWorldPos.y;
-          float rise = smoothstep(42.0, 42.5, y) * pow(1.0 - smoothstep(42.0, 51.8, y), 1.6);
-          float cone = 0.45 + 0.55 * pow(0.5 + 0.5 * cos(6.2832 * (fract(st.x / 3.4) - 0.5)), 3.0);
-          totalEmissiveRadiance += uNight * vec3(1.0, 0.82, 0.6) * diffuseColor.rgb * rise * cone * 1.4;
+          float dy = vWorldPos.y - 42.0;                                       // above the fittings
+          float on = smoothstep(0.0, 0.3, dy) * (1.0 - smoothstep(8.6, 9.8, dy));
+          float dx = abs(fract(st.x / 3.4) - 0.5) * 3.4;                       // from the nearest fitting
+          float beam = 1.0 - smoothstep(0.0, 0.3 + 0.45 * dy, dx);
+          float fall = exp(-dy / 3.0);
+          totalEmissiveRadiance += uNight * vec3(1.0, 0.76, 0.5) * diffuseColor.rgb * on * fall * (0.18 + 0.82 * beam * beam) * 0.85;
         }` : ""}`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = clamp(roughnessFactor * (0.88 + 0.24 * vnoise(st * 1.7 + 5.0)), 0.04, 1.0);`);
@@ -97,7 +101,7 @@ export function addSurfaceDetail(mat: MeshStandardMaterial) {
  *  way down, a lit room in some bays at night (dimmer through the curtains),
  *  and the ground-floor shops lit at all hours. */
 export function addRoomsBehindGlass(mat: MeshStandardMaterial) {
-  mat.metalness = 0.2;        // less mirror, so the rooms show through
+  mat.metalness = 0;          // the reflectance is set below, as coated glass
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = NIGHT;
     worldVaryings(shader);
@@ -137,6 +141,25 @@ export function addRoomsBehindGlass(mat: MeshStandardMaterial) {
         vec3 slats = vec3(0.84, 0.82, 0.78) * (0.82 + 0.18 * step(0.5, fract(f.y * 40.0)));
         vec3 inside = shop ? vec3(0.32, 0.3, 0.27) : mix(mix(room, fabric, curtain), slats, blind);
         diffuseColor.rgb = inside;`)
+      // Solar-control double glazing: about 16% reflected head-on (plain glass is 4%).
+      .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
+        material.specularColor = vec3(0.16);`)
+      // What each pane reflects. Looking down at it, the sky map only holds an
+      // even haze below the horizon, so every window came out the same grey;
+      // a real one shows the ground and the buildings across from it, lit or
+      // in shade, and no two panes sit quite flat. So: below the horizon, the
+      // tones of the street and the facades opposite, drifting across groups of
+      // windows as a reflected building or tree would, a little brighter towards
+      // each pane's top; above it, the sky. Each pane a shade off the next.
+      .replace("#include <lights_fragment_maps>", `#include <lights_fragment_maps>
+        {
+          vec3 rW = reflect(normalize(vWorldPos - cameraPosition), n);
+          float across = mix(h31(bay + 11.3), vnoise(vec2(along * 0.11, vWorldPos.y * 0.07) + 3.0), 0.65);
+          vec3 opposite = mix(vec3(0.09, 0.1, 0.09), vec3(0.66, 0.63, 0.58), smoothstep(0.2, 0.8, across)) * (0.8 + 0.4 * f.y);
+          radiance = mix(radiance, opposite * (1.0 - 0.93 * uNight), smoothstep(0.02, -0.12, rW.y));
+          // About as bright as the dim room behind, the facade's occlusion taken off.
+          radiance = min(radiance * 2.6 * (0.7 + 0.6 * h31(bay + 2.3)), vec3(1.6));
+        }`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         if (uNight > 0.0) {
           vec3 warm = mix(vec3(1.0, 0.58, 0.28), vec3(1.0, 0.8, 0.56), h31(bay + 7.0));
@@ -145,7 +168,7 @@ export function addRoomsBehindGlass(mat: MeshStandardMaterial) {
           totalEmissiveRadiance += uNight * light;
         }`);
   };
-  mat.customProgramCacheKey = () => "glass-rooms-mapped";
+  mat.customProgramCacheKey = () => "glass-rooms-mapped-coated";
 }
 
 /** Wear on the site's surfaces, run after their tiling texture (p: plan

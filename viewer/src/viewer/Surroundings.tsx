@@ -42,35 +42,172 @@ interface BackdropMeta {
 }
 interface CityFile { walls: string[]; blocks: [number, number, number, number, number, number][] }
 
-/** Walls with a grid of windows (lit at random at night) and darker roofs.
- *  Windows too fine to draw blend into an even tone instead of shimmering.
- *  Far blocks go a little paler and bluer, never milky. */
+/** The far city's blocks, each one drawn by its own kind, chosen from its
+ *  height and a hash of where it stands, so no two rows of them repeat:
+ *  - up to 20 m, five-storey blocks on a raised basement, balconies stacked
+ *    every second or third bay (most of them glazed in, white or wood frames),
+ *    blank gable ends, a door under each stair;
+ *  - up to 31 m, nine-storey panel blocks with their panel joints;
+ *  - taller, newer towers: ribbon windows, a curtain wall or big windows over
+ *    shopfronts.
+ *  Roofs: felt, light or red, patched, with a parapet and a stair and lift
+ *  room over each entrance. Windows get curtains and a little sky; some are lit
+ *  at night. All of it fades to an even tone once finer than a pixel, so it
+ *  never shimmers, and far blocks go a little paler and bluer, never milky.
+ *  One draw for all of them (an instanced unit box). */
 function cityMaterial() {
   const mat = new MeshStandardMaterial({ roughness: 0.9 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNight = NIGHT;
     worldVaryings(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vBoxP;\nvarying vec3 vBoxN;\nvarying vec3 vBoxS;\nvarying float vSeed;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        vBoxP = position;
+        vBoxN = normal;
+        #ifdef USE_INSTANCING
+          vBoxS = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+          vSeed = fract(sin(dot(instanceMatrix[3].xy, vec2(12.9898, 78.233))) * 43758.5453);
+        #else
+          vBoxS = vec3(1.0);
+          vSeed = 0.5;
+        #endif`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uNight;")
+      .replace("#include <common>", `#include <common>
+        uniform float uNight;
+        varying vec3 vBoxP;
+        varying vec3 vBoxN;
+        varying vec3 vBoxS;
+        varying float vSeed;`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-        vec3 n = normalize(vWorldNormal);
+        vec3 S = vBoxS;
+        vec3 P = (vBoxP + 0.5) * S;           // metres from the block's corner
+        float H = S.z - 0.6, z = P.z - 0.6;   // the box starts 0.6 m under the ground
+        float s1 = vSeed, s2 = fract(vSeed * 13.7 + 0.31), s3 = fract(vSeed * 71.3 + 0.67), s4 = fract(vSeed * 5.3 + 0.13);
+        vec3 wall = diffuseColor.rgb * (0.93 + 0.12 * s3);
+        vec3 col = wall;
         float glassCover = 0.0, litShare = 0.0;
-        if (abs(n.y) > 0.5) diffuseColor.rgb *= 0.62;
-        else {
-          vec2 st = surfaceUv(vWorldPos, n) / vec2(3.2, 3.0);
-          vec2 g = fract(st);
-          float win = step(0.22, g.x) * step(g.x, 0.78) * step(0.3, g.y) * step(g.y, 0.82) * step(1.0, st.y);
-          float far = smoothstep(0.3, 0.9, max(fwidth(st.x), fwidth(st.y)));
-          glassCover = mix(win, 0.22, far);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.27, 0.31), glassCover);
-          litShare = mix(step(0.62, h31(vec3(floor(st), floor(dot(vWorldPos.xz, vec2(0.021, 0.017)))))), 0.38, far);
+        bool alongX = S.x > S.y;
+        float L = max(S.x, S.y), D = min(S.x, S.y);
+        float entrances = max(1.0, floor(L / 24.0 + 0.5)), share = L / entrances;
+        if (vBoxN.z > 0.5) {
+          // Roof
+          vec2 r = P.xy;
+          float u = alongX ? r.x : r.y, v = alongX ? r.y : r.x;
+          vec3 felt = s2 < 0.6 ? vec3(0.34, 0.34, 0.35) : (s2 < 0.86 ? vec3(0.52, 0.51, 0.49) : vec3(0.46, 0.34, 0.29));
+          col = felt * (0.9 + 0.2 * vnoise(r * 0.3 + s1 * 50.0));
+          col *= 1.0 - 0.13 * smoothstep(0.6, 0.66, vnoise(r * 0.16 + s4 * 30.0));          // repairs
+          vec2 q = vec2(fract(u / share) * share - share * 0.5, v - D * 0.5);                // from the stair's centre
+          vec2 box = abs(q) - vec2(1.7, 2.3);
+          float room = step(max(box.x, box.y), 0.0);
+          float around = (1.0 - room) * (1.0 - smoothstep(0.0, 0.9, length(max(box, 0.0))));
+          col = mix(col * (1.0 - 0.3 * around), wall * 0.9, room);
+          float edge = min(min(r.x, S.x - r.x), min(r.y, S.y - r.y));
+          col = mix(col * (1.0 - 0.18 * (1.0 - smoothstep(0.4, 1.0, edge))), wall * 0.96, 1.0 - smoothstep(0.32, 0.4, edge));   // parapet and its shade
+          float px = max(fwidth(r.x), fwidth(r.y));
+          col = mix(col, felt * 0.98, smoothstep(2.0, 4.0, px) * 0.6);
+        } else if (vBoxN.z > -0.5) {
+          // Walls
+          bool xFace = abs(vBoxN.x) > 0.5;
+          float along = xFace ? P.y : P.x;
+          float px = max(fwidth(along), fwidth(z));             // metres per pixel
+          float frameK = 1.0 - smoothstep(0.03, 0.1, px);       // frames thinner than a pixel go
+          float len = xFace ? S.y : S.x, other = xFace ? S.x : S.y;
+          float kind = H < 20.0 ? 0.0 : (H < 31.5 ? 1.0 : 2.0);
+          float floorH = kind == 2.0 ? 3.2 : (kind == 1.0 ? 2.85 : 3.0);
+          float base = kind == 2.0 ? 4.6 : 0.9;
+          float bays = max(1.0, floor(len / mix(2.9, 3.5, s2) + 0.5));
+          float bayW = len / bays;
+          vec2 cell = vec2(along / bayW, (z - base) / floorH);
+          vec2 id = floor(cell), g = fract(cell);
+          vec2 m = vec2((g.x - 0.5) * bayW, g.y * floorH);      // metres: from the bay's centre, up from its floor
+          float rows = floor((H - 0.75 - base) / floorH);
+          bool storey = z > base && id.y < rows;
+          bool gable = kind < 2.0 && len < 0.5 * other;
+          float hw = h31(vec3(id, s1 * 97.0)), hw2 = h31(vec3(id.yx, s2 * 61.0));
+          vec3 glass = vec3(0.16, 0.18, 0.21) + vec3(0.2, 0.22, 0.25) * hw2 * hw2;             // dark, some catching the sky
+          glass = mix(glass, mix(vec3(0.62, 0.58, 0.52), vec3(0.55, 0.56, 0.58), s4), step(hw, 0.3) * 0.75);   // curtains drawn
+          vec3 frameC = s3 < 0.72 ? vec3(0.82, 0.82, 0.8) : vec3(0.36, 0.27, 0.2);
+          float cover = 0.24;
+          if (kind < 2.0) {
+            if (kind == 1.0) {
+              // Panel joints at every floor and bay
+              vec2 jm = vec2(min(g.x, 1.0 - g.x) * bayW, min(g.y, 1.0 - g.y) * floorH);
+              col *= 1.0 - 0.12 * (1.0 - smoothstep(0.02, 0.05, min(jm.x, jm.y))) * step(base, z);
+            }
+            float k = 2.0 + floor(s1 * 2.0);
+            bool balcony = !gable && bays >= 3.0 && id.y >= 1.0 && abs(mod(id.x, k) - floor(s3 * k)) < 0.5;
+            if (storey && gable) {
+              // Gable end: blank, or one column of small windows down the middle
+              if (s4 < 0.5 && abs(along - len * 0.5) < 0.45 && m.y > 1.0 && m.y < 2.1) { col = glass; glassCover = 1.0; }
+            } else if (storey && balcony && abs(m.x) < bayW * 0.46 && m.y < floorH - 0.12) {
+              bool glazed = h31(vec3(id.x, s1, s2)) < 0.72;
+              if (m.y < 1.0) col = glazed ? mix(wall * 1.03, vec3(0.78, 0.77, 0.74), step(0.5, s2)) : wall * 0.86;   // balustrade
+              else if (glazed) {
+                float pane = bayW * 0.92 / 4.0;
+                float fx = abs(fract((m.x + bayW * 0.46) / pane + 0.5) - 0.5) * pane;
+                float fr = min(fx, min(m.y - 1.0, floorH - 0.12 - m.y));
+                col = fr < 0.05 ? mix(glass, frameC, frameK) : glass;
+                glassCover = 1.0 - step(fr, 0.05);
+              } else {
+                col = wall * 0.3;                                                       // the recess in shadow
+                if (abs(m.x + bayW * 0.15) < 0.45 && m.y < floorH - 0.3) { col = glass * 0.7; glassCover = 1.0; }
+              }
+              if (m.y > floorH - 0.2) col = wall * 1.05;                                // the slab edge above
+            } else if (storey) {
+              float ww = bayW * mix(0.4, 0.55, s4), top = mix(2.15, 2.35, s3);
+              vec2 e = vec2(ww * 0.5 - abs(m.x), min(m.y - 0.85, top - m.y));
+              if (e.x > 0.0 && e.y > 0.0) {
+                float fr = min(min(e.x, e.y), ww > 1.1 ? abs(m.x) : 1.0);
+                col = fr < 0.055 ? mix(glass, frameC, frameK) : glass;
+                glassCover = 1.0 - step(fr, 0.055);
+              } else if (e.x > -0.06 && e.y > -0.06 && m.y < 0.85) col *= 0.82;           // sill shadow
+            } else if (z < base) {
+              col *= 0.78;                                                                 // raised basement
+              // A door under each stair, on the long side facing -y (or -x)
+              float dx = abs(fract(along / share) * share - share * 0.5);
+              if (!xFace == alongX && (xFace ? vBoxN.x : vBoxN.y) < 0.0 && dx < 0.75 && z > -0.1 && z < 2.2) col = vec3(0.2, 0.17, 0.15);
+            }
+          } else {
+            float style = s2 < 0.4 ? 0.0 : (s2 < 0.75 ? 1.0 : 2.0);       // ribbon, punched, curtain wall
+            cover = style == 0.0 ? 0.5 : (style == 1.0 ? 0.4 : 0.72);
+            vec3 tint = mix(vec3(0.2, 0.26, 0.31), vec3(0.24, 0.28, 0.27), s4) + vec3(0.12, 0.14, 0.16) * hw2;
+            if (storey) {
+              float corner = min(along, len - along);
+              if (style == 0.0) {
+                float band = step(0.9, m.y) * step(m.y, floorH - 0.35) * step(0.6, corner);
+                float mull = abs(fract(along / (bayW * 0.5) + 0.5) - 0.5) * bayW * 0.5;
+                if (band > 0.0) { col = mull < 0.04 ? vec3(0.3) : tint; glassCover = step(0.04, mull); }
+              } else if (style == 1.0) {
+                float ww = bayW * 0.66;
+                if (abs(m.x) < ww * 0.5 && m.y > 0.6 && m.y < floorH - 0.4) { col = abs(m.x) < 0.04 ? vec3(0.32) : tint; glassCover = 1.0; }
+              } else {
+                float mull = abs(fract(along / 1.5 + 0.5) - 0.5) * 1.5;
+                col = m.y > floorH - 0.5 ? vec3(0.3, 0.32, 0.34) : (mull < 0.035 ? vec3(0.42) : tint * (0.9 + 0.25 * g.y));
+                glassCover = step(m.y, floorH - 0.5) * step(0.035, mull);
+              }
+            } else if (z > 0.3 && z < 3.9) {
+              float mull = abs(fract(along / 2.4 + 0.5) - 0.5) * 2.4;
+              col = mull < 0.06 ? vec3(0.26) : vec3(0.1, 0.11, 0.12);                        // shopfronts
+              glassCover = step(0.06, mull);
+            } else if (z <= 0.3) col *= 0.7;
+          }
+          if (z > H - 0.55) col = wall * 1.04;                                             // the parapet's coping
+          col *= mix(0.8, 1.0, smoothstep(0.0, 2.4, z));                                   // grime from the pavement
+          litShare = step(0.62, hw);
+          // Windows under two pixels: the facade's average tone.
+          float far = smoothstep(0.6, 1.4, px);
+          col = mix(col, mix(wall * mix(0.8, 1.0, smoothstep(0.0, 6.0, z)), vec3(0.24, 0.26, 0.3), cover), far);
+          glassCover = mix(glassCover, cover, far);
+          litShare = mix(litShare, 0.38, far);
         }
+        diffuseColor.rgb = col;
         float airK = smoothstep(260.0, 1500.0, length(vWorldPos.xz - vec2(17.3, -13.5))) * 0.1;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.72, 0.8), airK);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         totalEmissiveRadiance += uNight * vec3(1.0, 0.72, 0.42) * glassCover * litShare * 1.3;`);
   };
-  mat.customProgramCacheKey = () => "distant-city";
+  mat.customProgramCacheKey = () => "distant-city-kinds";
   return mat;
 }
 
@@ -145,6 +282,31 @@ function texture(name: string, done: () => void) {
   return t;
 }
 
+/** What stands up off the far blocks' roofs, as boxes [x, y, z0, sx, sy, sz,
+ *  wall colour]: a stair and lift room over each entrance of the five- and
+ *  nine-storey blocks (spaced as the doors cityMaterial draws), a plant room
+ *  on each tower. Seen from the usual camera height a roof is a thin strip,
+ *  so these are what give the far city its broken skyline. */
+function roofRooms(city: CityFile) {
+  const out: [number, number, number, number, number, number, number][] = [];
+  city.blocks.forEach(([x0, y0, x1, y1, h, wall], i) => {
+    const alongX = x1 - x0 > y1 - y0;
+    const L = Math.max(x1 - x0, y1 - y0), D = Math.min(x1 - x0, y1 - y0);
+    if (D < 7 || h < 8) return;
+    const k = (((i + 1) * 2654435761) >>> 0) / 2 ** 32;
+    const put = (u: number, along: number, across: number, tall: number) => {
+      const [x, y] = alongX ? [x0 + u, (y0 + y1) / 2] : [(x0 + x1) / 2, y0 + u];
+      out.push([x, y, h, alongX ? along : across, alongX ? across : along, tall, wall]);
+    };
+    if (h >= 31.5) put(L * (0.5 + (k - 0.5) * 0.2), L * (0.35 + 0.15 * k), D * (0.4 + 0.15 * k), 3.4);
+    else {
+      const entrances = Math.max(1, Math.floor(L / 24 + 0.5)), share = L / entrances;
+      for (let e = 0; e < entrances; e++) put((e + 0.5) * share, 3.2, Math.min(4.6, D - 2.5), 2.6);
+    }
+  });
+  return out;
+}
+
 function DistantCity() {
   const invalidate = useThree((s) => s.invalidate);
   const [data, setData] = useState<{ meta: BackdropMeta; city: CityFile } | null>(null);
@@ -168,20 +330,31 @@ function DistantCity() {
     const { meta } = data;
     const cylinder = new CylinderGeometry(meta.radius, meta.radius, meta.top, 256, 1, true)
       .rotateX(Math.PI / 2).translate(meta.centre[0], meta.centre[1], meta.top / 2);
-    return { meta, ground: cityGround(meta, ground), sky: skylineMaterial(meta, day, night), cylinder, blocks: cityMaterial() };
+    return {
+      meta, ground: cityGround(meta, ground), sky: skylineMaterial(meta, day, night), cylinder, blocks: cityMaterial(),
+      rooms: roofRooms(data.city), roomMaterial: new MeshStandardMaterial({ roughness: 0.9 }),
+    };
   }, [data, invalidate]);
   const ref = useRef<InstancedMesh>(null!);
+  const roofs = useRef<InstancedMesh>(null!);
   useLayoutEffect(() => {
-    if (!data || !ref.current) return;
+    if (!data || !parts || !ref.current || !roofs.current) return;
     const m = new Matrix4(), c = new Color();
     data.city.blocks.forEach(([x0, y0, x1, y1, h, wall], i) => {
       m.makeScale(x1 - x0, y1 - y0, h + 0.6).setPosition((x0 + x1) / 2, (y0 + y1) / 2, (h - 0.6) / 2);
       ref.current.setMatrixAt(i, m);
       ref.current.setColorAt(i, c.set(data.city.walls[wall]));
     });
-    ref.current.instanceMatrix.needsUpdate = true;
-    if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true;
-    ref.current.computeBoundingSphere();
+    parts.rooms.forEach(([x, y, z0, sx, sy, sz, wall], i) => {
+      m.makeScale(sx, sy, sz).setPosition(x, y, z0 + sz / 2);
+      roofs.current.setMatrixAt(i, m);
+      roofs.current.setColorAt(i, c.set(data.city.walls[wall]).multiplyScalar(0.9));
+    });
+    for (const mesh of [ref.current, roofs.current]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
     invalidate();
   }, [data, parts, invalidate]);
   if (!data || !parts) return null;
@@ -193,6 +366,9 @@ function DistantCity() {
         <circleGeometry args={[meta.radius + 2, 128]} />
       </mesh>
       <instancedMesh ref={ref} args={[undefined, parts.blocks, data.city.blocks.length]} frustumCulled={false}>
+        <boxGeometry />
+      </instancedMesh>
+      <instancedMesh ref={roofs} args={[undefined, parts.roomMaterial, parts.rooms.length]} frustumCulled={false}>
         <boxGeometry />
       </instancedMesh>
       <mesh geometry={parts.cylinder} material={parts.sky} frustumCulled={false} renderOrder={-0.2} />

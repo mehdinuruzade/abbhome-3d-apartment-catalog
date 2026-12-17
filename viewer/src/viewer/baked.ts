@@ -142,12 +142,30 @@ const PARS = /* glsl */ `
     v += smoothstep(-0.3, 0.3, p.z + 0.35 - texture2D(uSunHeight, uv + vec2(r * 0.4, -r)).r * uHeightRange);
     return v * 0.2;
   }
+  // The ground map read through a cubic B-spline (four bilinear taps), so its
+  // quarter-metre texels give smooth curves close up instead of steps.
+  vec2 groundCubic(vec2 uv) {
+    vec2 ts = vec2(textureSize(uGround, 0));
+    vec2 st = uv * ts - 0.5;
+    vec2 i = floor(st), f = st - i, f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0, w3 = f3 / 6.0;
+    vec2 g0 = w0 + w1, g1 = w2 + w3;
+    vec2 p0 = (i - 0.5 + w1 / g0) / ts, p1 = (i + 1.5 + w3 / g1) / ts;
+    return g0.y * (g0.x * texture2D(uGround, p0).rg + g1.x * texture2D(uGround, vec2(p1.x, p0.y)).rg)
+         + g1.y * (g0.x * texture2D(uGround, vec2(p0.x, p1.y)).rg + g1.x * texture2D(uGround, p1).rg);
+  }
   // The ground map at a world point: sun, sky, and how far inside it (it fades out at its edges).
   vec3 groundLight(vec3 wp) {
     vec2 uv = (vec2(wp.x, -wp.z) - uGroundBox.xy) * uGroundBox.z;
     vec2 e = min(uv, 1.0 - uv);
     float inside = uGroundBox.w * smoothstep(0.0, 0.06, min(e.x, e.y));
-    vec2 baked = texture2D(uGround, clamp(uv, 0.0, 1.0)).rg;
+    vec2 baked = groundCubic(clamp(uv, 0.0, 1.0));
+    // The bake's sun is 3.5 degrees wide (soft, in the house style), which close
+    // up smears a shadow's edge over metres; where a texel spans more than a
+    // pixel or so, pull the edge in towards a real sun's.
+    float texels = max(fwidth(uv.x), fwidth(uv.y)) * float(textureSize(uGround, 0).x);
+    baked.r = mix(baked.r, smoothstep(0.28, 0.72, baked.r), 1.0 - smoothstep(0.8, 3.0, texels));
     return vec3(mix(vec2(1.0), baked, inside), inside);
   }`;
 

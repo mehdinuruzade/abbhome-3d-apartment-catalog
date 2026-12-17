@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { cellsOf, formatArea, ROOM_FILL, roomAnchor, STATUS, type Catalog } from "../catalog/catalog";
 import { track } from "../analytics";
 import { toggleFavourite, useFavourites } from "../catalog/favourites";
 import { interiorOf } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
+import type { InsideMode } from "../viewer/shared";
 import { formatPriceIn, roomName, useLang, useT } from "../i18n";
 import { UnitRender, useLevels } from "../levels/renders";
 import { CoreDrawing, DoorsDrawing, FinishDefs, FurnitureDrawing, RoomFloors, WallsDrawing } from "./PlanDrawing";
@@ -20,6 +21,8 @@ interface Props {
   onSelect: (apt: Apartment) => void;
   /** Go inside: the dollhouse, or straight onto the balcony. */
   onInside: (mode: "dollhouse" | "balcony") => void;
+  /** The step inside asked for and on its way (the inside is still being built). */
+  opening?: InsideMode | null;
   /** Open the apartment's printable brochure. */
   onBrochure: (apt: Apartment) => void;
 }
@@ -55,7 +58,7 @@ const Icon = ({ name }: { name: keyof typeof ICONS }) => <svg viewBox="0 0 24 24
  *  (which opens large), its rooms, the same layout on other floors and where it
  *  sits on the floor. Apply, the PDF and the link stay at the foot. On a phone
  *  it is a sheet: half open at first, the handle (or a scroll) opens it fully. */
-export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, onEnquire, onSelect, onInside, onBrochure }: Props) {
+export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, onEnquire, onSelect, onInside, opening = null, onBrochure }: Props) {
   const t = useT();
   const lang = useLang();
   const [copied, setCopied] = useState(false);
@@ -83,12 +86,32 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
     heading.current?.focus({ preventScroll: true });
     body.current?.scrollTo({ top: 0 });
   }, [apt.id]);
+  // A phone's sheet follows a swipe on its handle or head: up opens it fully,
+  // down folds it to half, and down again from half closes it.
+  const swipe = useRef<{ y: number; id: number } | null>(null);
+  const onSwipeStart = (e: ReactPointerEvent) => {
+    if (!NARROW() || e.pointerType === "mouse" || (e.target as HTMLElement).closest(".header-buttons")) return;
+    swipe.current = { y: e.clientY, id: e.pointerId };
+  };
+  const onSwipeEnd = (e: ReactPointerEvent) => {
+    const s = swipe.current;
+    swipe.current = null;
+    if (!s || s.id !== e.pointerId) return;
+    const dy = e.clientY - s.y;
+    if (dy < -36) setFull(true);
+    else if (dy > 36) {
+      if (full) setFull(false);
+      else onClose();
+    }
+  };
+  const swipeProps = { onPointerDown: onSwipeStart, onPointerUp: onSwipeEnd, onPointerCancel: () => { swipe.current = null; } };
+  const busy = opening !== null;
 
   return (
     <aside ref={aside} className={["panel details", full ? "full" : "peek"].join(" ")} aria-label={t.apartment(apt.number)}>
       <button className="sheet-handle" onClick={() => setFull(!full)} aria-expanded={full}
-        aria-label={full ? t.sheetLess : t.sheetMore}><i /></button>
-      <header className="details-head">
+        aria-label={full ? t.sheetLess : t.sheetMore} {...swipeProps}><i /></button>
+      <header className="details-head" {...swipeProps}>
         <div className="details-title">
           <p className="eyebrow">{t.eyebrow(apt.tower, apt.floor, apt.type)}</p>
           <h2 ref={heading} tabIndex={-1}>{t.apartment(apt.number)}</h2>
@@ -133,9 +156,17 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
 
         <div className="explore">
           {apt.rooms.length > 0 && (
-            <button className="primary" onClick={() => onInside("dollhouse")}><Icon name="inside" /><span>{t.viewInside}</span></button>
+            <button className="primary" onClick={() => onInside("dollhouse")} disabled={busy} aria-busy={opening === "dollhouse"}>
+              {opening === "dollhouse" ? <i className="spinner" aria-hidden="true" /> : <Icon name="inside" />}
+              <span>{opening === "dollhouse" ? `${t.preparing}…` : t.viewInside}</span>
+            </button>
           )}
-          {hasBalcony && <button onClick={() => onInside("balcony")}><Icon name="balcony" /><span>{t.viewBalcony}</span></button>}
+          {hasBalcony && (
+            <button onClick={() => onInside("balcony")} disabled={busy} aria-busy={opening === "balcony"}>
+              {opening === "balcony" ? <i className="spinner" aria-hidden="true" /> : <Icon name="balcony" />}
+              <span>{opening === "balcony" ? `${t.preparing}…` : t.viewBalcony}</span>
+            </button>
+          )}
           <button onClick={() => onShowFloor(inFloorView ? null : apt.floor, apt.tower)}>
             <Icon name="floor" /><span>{inFloorView ? t.backToTower : t.showFloor}</span>
           </button>
