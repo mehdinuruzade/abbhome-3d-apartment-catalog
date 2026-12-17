@@ -9,15 +9,19 @@ import { getStore } from "@netlify/blobs";
 import { createApi } from "../../server/api.mjs";
 import plan from "../../web/apartments.json" with { type: "json" };
 
-const blobs = getStore({ name: "catalog", consistency: "strong" });
+/** The store, opened on every call: its access token comes with each request
+ *  and expires, so one opened when the module loaded fails ("Token expired")
+ *  once a warm function has run longer than the token lives. */
+const blobs = () => getStore({ name: "catalog", consistency: "strong" });
 
 /** Every value under a prefix, in key order (keys start with the time, so oldest first). */
 async function all(prefix) {
-  const { blobs: keys } = await blobs.list({ prefix });
+  const store = blobs();
+  const { blobs: keys } = await store.list({ prefix });
   keys.sort((a, b) => a.key.localeCompare(b.key));
   const out = [];
   for (let i = 0; i < keys.length; i += 50) {
-    const batch = await Promise.all(keys.slice(i, i + 50).map((k) => blobs.get(k.key, { type: "json" })));
+    const batch = await Promise.all(keys.slice(i, i + 50).map((k) => store.get(k.key, { type: "json" })));
     out.push(...batch.filter(Boolean));
   }
   return out;
@@ -29,11 +33,11 @@ const stamp = () => `${new Date().toISOString()}-${Math.random().toString(36).sl
  *  value; each application and each analytics event is its own key, so
  *  visitors writing at the same moment never overwrite each other. */
 const store = {
-  getSales: () => blobs.get("sales", { type: "json" }),
-  setSales: (value) => blobs.setJSON("sales", value),
+  getSales: () => blobs().get("sales", { type: "json" }),
+  setSales: (value) => blobs().setJSON("sales", value),
   leads: () => all("leads/"),
-  addLead: (lead) => blobs.setJSON(`leads/${stamp()}`, lead),
-  addEvent: (e) => blobs.setJSON(`events/${stamp()}`, e),
+  addLead: (lead) => blobs().setJSON(`leads/${stamp()}`, lead),
+  addEvent: (e) => blobs().setJSON(`events/${stamp()}`, e),
   events: async function* () {
     yield* await all("events/");
   },
