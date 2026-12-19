@@ -104,6 +104,10 @@ class Keepout:
             c = o.mean(0)
             circles.append((c[0], c[1], np.hypot(*(o - c).T).max() + 6))
         for l in marks.get("landmarks", []):
+            if l["kind"] == "park":
+                # Woodland can span a kilometre. A bounding circle around its
+                # near-side label would erase unrelated neighbourhoods.
+                continue
             pts = (l.get("outline") or []) + (l.get("grounds") or [])
             r = max([15] + [math.hypot(x - l["at"][0], y - l["at"][1]) for x, y in pts])
             circles.append((l["at"][0], l["at"][1], r + 10))

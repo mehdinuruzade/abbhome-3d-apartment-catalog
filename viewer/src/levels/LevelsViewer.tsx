@@ -114,7 +114,7 @@ export default function LevelsViewer() {
               onMouseEnter={() => setHint(t.project)} onMouseLeave={() => setHint(null)} />
             {data.location.landmarks.filter((l) => l.at[0] > 0 && l.at[1] > 0 && l.at[0] < data.location.width && l.at[1] < data.location.height)
               .map((l) => (
-                <g key={l.label} className="lv-pin" transform={`translate(${l.at[0]} ${l.at[1]})`}>
+                <g key={l.label} className={`lv-pin ${l.kind}`} transform={`translate(${l.at[0]} ${l.at[1]})`}>
                   <circle r="13" />
                   <text x="22" y="8">{lang === "az" ? l.label_az ?? l.label : l.label}</text>
                 </g>

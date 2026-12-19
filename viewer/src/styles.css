@@ -620,6 +620,7 @@ button.icon.small { width: 26px; height: 26px; font-size: 16px; }
 }
 .map-place-label strong { font-size: 12px; }
 .map-place-label small { font-size: 10.5px; color: #59636e; }
+.map-place.icon-only .map-place-label { display: none; }
 .map-place.active { z-index: 2; }
 .map-place.flip { flex-direction: row-reverse; transform: translate(calc(-100% + 13px), -13px); }
 .map-place.flip .map-place-label { border-left: 0; border-right: 3px solid var(--lm); text-align: right; }
@@ -716,7 +717,9 @@ button.icon.small { width: 26px; height: 26px; font-size: 16px; }
   .map-zoom { right: 12px; top: 34px; bottom: auto; }
   .map-credit { top: 0; bottom: auto; border-radius: 0 0 0 4px; }
   .map-place-label small { display: none; }
-  .map-place-label { white-space: normal; max-width: 150px; }
+  .map-place-label { white-space: normal; max-width: 150px; flex: none; }
+  .map-place { width: max-content; }
+  .map-pin-label { top: 70px; font-size: 11px; padding: 5px 7px; }
   .hero-card { padding: 0 20px 36px; }
   .hero-card .tagline { font-size: 15px; }
 }

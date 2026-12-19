@@ -33,6 +33,16 @@ Select another floor to compare the same layout in the same tower. The camera ke
 
 [Avant](https://avant.az/en/avant-green/) confirms the street address. The pin at 40.414131, 49.960717, the 7 m offset and the 331.29° bearing come from the project files. This is a simulation. A site survey and floor-specific photos would be needed to validate sightlines. The 72 nearby blocks use the original site export. The next 623 buildings use simplified oriented footprints out to 1,450 m. Of those, 558 have mapped heights or floor counts. Floor counts use the project's 3 m per storey assumption. The other 65 heights are estimates. Trees, façades, lighting and the outer skyline are illustrative. Gaps in mapping can appear as open land.
 
+### Gülüstan Park in Bakıxanov
+
+[Open the park-facing balcony](http://localhost:5173/?apt=A-F12-2A&inside=balcony) · [Preview](demo/park-balcony.jpg)
+
+Open Location and select Gülüstan Park to frame the project and the whole woodland. The [Baku municipal greenery map, page 7](https://baku-ih.gov.az/storage/files/1/Sabun__u_rayonu_ya____ll__qlar_barede.pdf#page=7) identifies the park on Ramiz Qəmbərov Street. The location list also shows Dağüstü Park, the name on the [OpenStreetMap parcel](https://www.openstreetmap.org/way/154661609). The 240 m distance runs in a straight line from the complex centre to a grove inside the park. The entrance and walking route are unverified.
+
+The [Oxu.az photo report](https://oxu.az/cemiyyet/bakida-villalardan-zibil-atilan-park-temizlendi-foto) and [woodland path photo](https://images.oxu.az/2026/11/19/JkVzB6jwdXADu6IFM2Tg931LKe8ZpfOmmQKExLCF:640.jpg) informed the pine canopy and clearings. Tree positions, heights and path widths are illustrative. The demo reuses its existing leaf texture. The photographs stay on the publisher's site.
+
+Run `python3 blender/landmarks.py` to regenerate the boundary and tracks from OpenStreetMap ways 154661609 and 353909119 in `data/osm/area.json` and 1098912653 in [park-service.json](../data/osm/park-service.json). These inputs share the district data license below. Rebuild the location preview with `blender/render_levels.py` and `blender/package_levels.py` after a boundary or pin change.
+
 ### Rebuilding the district
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The derived district database is in [data/osm/district.json](../data/osm/district.json) under the same license. It is an offline input. The 1,373 road ways and their approximate widths feed the ground bake.

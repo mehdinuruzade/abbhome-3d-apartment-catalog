@@ -1,0 +1,73 @@
+{
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+    "timestamp_osm_base": "2026-12-19T09:22:06Z",
+    "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+    {
+      "type": "way",
+      "id": 1098912653,
+      "bounds": {
+        "minlat": 40.4175334,
+        "minlon": 49.9503815,
+        "maxlat": 40.4194632,
+        "maxlon": 49.9548939
+      },
+      "nodes": [
+        10062005526,
+        10061973614,
+        10062005525,
+        10080655772,
+        10062005524,
+        10062005523,
+        10062005522,
+        10062005520,
+        10062005521
+      ],
+      "geometry": [
+        {
+          "lat": 40.4175334,
+          "lon": 49.9503815
+        },
+        {
+          "lat": 40.4188341,
+          "lon": 49.9537128
+        },
+        {
+          "lat": 40.4189546,
+          "lon": 49.9540374
+        },
+        {
+          "lat": 40.4190098,
+          "lon": 49.9541554
+        },
+        {
+          "lat": 40.4190628,
+          "lon": 49.9542386
+        },
+        {
+          "lat": 40.4193304,
+          "lon": 49.9545792
+        },
+        {
+          "lat": 40.4193814,
+          "lon": 49.9546677
+        },
+        {
+          "lat": 40.4194178,
+          "lon": 49.9547682
+        },
+        {
+          "lat": 40.4194632,
+          "lon": 49.9548939
+        }
+      ],
+      "tags": {
+        "highway": "service",
+        "maxspeed": "30"
+      }
+    }
+  ]
+}

@@ -138,6 +138,23 @@ def find_landmarks(model, elements, plot):
             "height": round(levels * sc.LEVEL_HEIGHT + 0.6, 1) if levels else None,
             "source": f"osm {best['osm_type']} {best['osm_id']}",
         })
+    # The municipal greenery map names this wooded parcel Gülüstan.
+    # OSM uses Dağüstu Park. Mark the near grove. The position does not indicate a gate.
+    by_id = {e["id"]: e for e in elements if e["type"] == "way"}
+    if 154661609 in by_id and 353909119 in by_id:
+        park = by_id[154661609]
+        grounds = closed([model(p) for p in park["geometry"]])
+        track = [model(p) for p in by_id[353909119]["geometry"]]
+        with open(os.path.join(ROOT, "data", "osm", "park-service.json")) as fh:
+            road = json.load(fh)["elements"][0]
+        found.append({
+            "label": "Gülüstan Park", "label_az": "Gülüstan parkı", "kind": "park",
+            "name": park["tags"]["name"], "alias": "Dağüstü Park",
+            "at": [-184, 18], "outline": None, "grounds": grounds, "height": None,
+            "paths": [{"width": 2.5, "points": track},
+                      {"width": 4.5, "points": [model(p) for p in road["geometry"]]}],
+            "source": "osm way 154661609",
+        })
     return found, missing
 
 
@@ -185,7 +202,7 @@ def main():
     with open(OUT, "w") as fh:
         json.dump({
             "version": 1,
-            "source": "OpenStreetMap contributors (ODbL), via Nominatim",
+            "source": "OpenStreetMap contributors (ODbL), via Nominatim and Overpass",
             "fields": {"landmarks": "label, kind, at [x, y], outline (the building) and grounds (its plot) as "
                                     "[[x, y], ...] or null, height in metres or null",
                        "streets": "name, labels [[x, y, angle of the street in degrees from +x], ...]"},

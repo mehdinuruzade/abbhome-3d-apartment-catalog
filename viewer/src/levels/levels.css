@@ -44,6 +44,7 @@
 .lv-room text { font-size: 26px; paint-order: stroke; stroke: rgba(255, 255, 255, 0.85); stroke-width: 5px; }
 .lv-room text.sub { font-size: 21px; }
 .lv-pin circle { fill: #e0445a; stroke: #fff; stroke-width: 4; }
+.lv-pin.park circle { fill: #23743d; }
 .lv-pin text { font: 700 26px system-ui, sans-serif; fill: #16181d; paint-order: stroke; stroke: #fff; stroke-width: 6px; }
 
 .lv-hint { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px;

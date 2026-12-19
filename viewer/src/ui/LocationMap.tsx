@@ -43,7 +43,7 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
   const places = useMemo(() => (catalog.landmarks?.landmarks ?? [])
     .map((l) => {
       const distance = Math.hypot(l.at[0] - catalog.centre[0], l.at[1] - catalog.centre[1]);
-      return { ...l, ll: geo(l.at), distance, minutes: walkMinutes(distance) };
+      return { ...l, ll: geo(l.at), boundary: l.kind === "park" ? l.grounds?.map(geo) : undefined, distance, minutes: walkMinutes(distance) };
     })
     .sort((a, b) => a.distance - b.distance), [catalog, geo]);
 
@@ -68,15 +68,21 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
     const map = box.current?.getBoundingClientRect(), l = list.current?.getBoundingClientRect();
     if (!map || !l) return [60, 60, 60, 60];
     const phone = l.top > map.top + map.height / 3;     // the list is a sheet along the bottom
-    return phone ? [64, 24, map.bottom - l.top + 24, 24] : [64, map.right - l.left + 32, 48, 48];
+    return phone ? [64, 24, map.bottom - l.top + 102, 24] : [64, map.right - l.left + 32, 146, 48];
   }, []);
 
   /** The largest whole zoom that shows the complex and every landmark in the free part of the map. */
-  const fit = useCallback(() => {
+  const fit = useCallback((park?: LatLon[]) => {
     if (!size) return;
     const [top, right, bottom, left] = padding();
-    const pts = [centre, ...places.map((p) => p.ll)];
-    const w = Math.max(80, size[0] - left - right), h = Math.max(80, size[1] - top - bottom);
+    // Keep the nearest pins distinct on phones. Selecting the park then
+    // frames its entire boundary and the project together.
+    const compact = size[0] < 720;
+    const pts = [centre, ...(park ?? places.flatMap((p) => !compact && p.boundary ? p.boundary : [p.ll]))];
+    // Leave room for the project caption on the right of this western park.
+    const leftInset = compact && !park && places.some((p) => p.boundary) ? left + 36 : left;
+    const rightInset = compact && park ? Math.max(92, right) : right;
+    const w = Math.max(80, size[0] - leftInset - rightInset), h = Math.max(80, size[1] - top - bottom);
     let z = MAX_ZOOM - 1;
     for (; z > MIN_ZOOM; z--) {
       const px = pts.map((p) => project(p, z));
@@ -86,17 +92,11 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
     const px = pts.map((p) => project(p, z));
     const xs = px.map((p) => p[0]), ys = px.map((p) => p[1]);
     setView({
-      z, cx: (Math.min(...xs) + Math.max(...xs)) / 2 + (right - left) / 2,
+      z, cx: (Math.min(...xs) + Math.max(...xs)) / 2 + (rightInset - leftInset) / 2,
       cy: (Math.min(...ys) + Math.max(...ys)) / 2 + (bottom - top) / 2,
     });
   }, [size, padding, centre, places]);
-  const fitted = useRef(false);
-  useEffect(() => {
-    if (size && !fitted.current) {
-      fitted.current = true;
-      fit();
-    }
-  }, [size, fit]);
+  useEffect(() => { fit(); }, [fit]);
 
   /** Zoom by `dz` whole levels, keeping the point under (sx, sy) where it is. */
   const zoomAt = useCallback((dz: number, sx?: number, sy?: number) => {
@@ -162,6 +162,7 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
 
   const focusPlace = (i: number) => {
     setActive(i);
+    if (places[i].boundary) return fit(places[i].boundary);
     setView((v) => {
       if (!v || !size) return v;
       const [top, right, bottom, left] = padding();
@@ -214,6 +215,11 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
           <>
             <div className="map-tiles" aria-hidden="true">{!offline && tileImgs}</div>
             <svg className="map-shapes" width={size[0]} height={size[1]} aria-hidden="true">
+              {places.map((p, i) => p.boundary && (
+                <polygon key={p.label} points={p.boundary.map((v) => toScreen(v).join(",")).join(" ")}
+                  fill={LANDMARK_COLOUR.park} fillOpacity={active === i ? 0.28 : 0.12}
+                  stroke={LANDMARK_COLOUR.park} strokeWidth={active === i ? 2.5 : 1.25} />
+              ))}
               {RINGS.map((min) => {
                 const r = ringMetres(min) / mpp;
                 return (
@@ -242,16 +248,18 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
             </div>
             {places.map((p, i) => {
               const [x, y] = toScreen(p.ll);
+              const flip = p.boundary ? x > 130 : x + 200 > size[0] - padRight;
+              const compact = view.z < 16 || size[0] < 720;
+              const iconOnly = compact && active !== i && !(p.boundary && active === null && x > 130);
               return (
-                // Without room for the label on the right (the edge, or the list), it goes on the marker's left.
-                <button key={p.label} className={["map-place", i === active && "active", x + 200 > size[0] - padRight && "flip"].filter(Boolean).join(" ")}
+                <button key={p.label} className={["map-place", i === active && "active", flip && "flip", iconOnly && "icon-only"].filter(Boolean).join(" ")}
                   style={{ left: x, top: y, "--lm": LANDMARK_COLOUR[p.kind] } as CSSProperties}
                   onClick={() => focusPlace(i)} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)}
                   aria-label={`${lang === "az" ? p.label_az : p.label}, ${t.away(p.distance)}`}>
                   <span className="landmark-icon"><svg viewBox="0 0 24 24" aria-hidden="true">{LANDMARK_ICON[p.kind]}</svg></span>
                   <span className="map-place-label">
                     <strong>{lang === "az" ? p.label_az : p.label}</strong>
-                    <small>{t.away(p.distance)} · {t.walk(p.minutes)}</small>
+                    <small>{t.away(p.distance)}{!p.boundary && ` · ${t.walk(p.minutes)}`}</small>
                   </span>
                 </button>
               );
@@ -269,7 +277,7 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
       <div className="map-zoom" role="group" aria-label={t.mapLabel}>
         <button onClick={() => zoomAt(1)} aria-label={t.zoomIn} title={t.zoomIn}>+</button>
         <button onClick={() => zoomAt(-1)} aria-label={t.zoomOut} title={t.zoomOut}>−</button>
-        <button onClick={fit} aria-label={t.mapFit} title={t.mapFit} className="map-fit">
+        <button onClick={() => { setActive(null); fit(); }} aria-label={t.mapFit} title={t.mapFit} className="map-fit">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
         </button>
       </div>
@@ -292,7 +300,8 @@ export function LocationMap({ catalog, onClose }: { catalog: Catalog; onClose: (
                 <span className="landmark-icon"><svg viewBox="0 0 24 24" aria-hidden="true">{LANDMARK_ICON[p.kind]}</svg></span>
                 <span>
                   <strong>{lang === "az" ? p.label_az : p.label}</strong>
-                  <small className="muted">{t.away(p.distance)} · {t.walk(p.minutes)}</small>
+                  {p.alias && <small className="muted">{p.alias}</small>}
+                  <small className="muted">{t.away(p.distance)}{!p.boundary && ` · ${t.walk(p.minutes)}`}</small>
                 </span>
               </button>
             </li>

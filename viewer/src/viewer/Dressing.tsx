@@ -4,7 +4,7 @@ import {
   MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointsMaterial, Quaternion, Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { Dressing } from "../catalog/types";
+import type { Dressing, LandmarksFile } from "../catalog/types";
 import { lightPool } from "./textures";
 import { Trees } from "./Trees";
 import { Vehicles } from "./Vehicles";
@@ -20,12 +20,12 @@ export function random(seed: number) {
   };
 }
 
-export function SiteDressing({ dressing, castShadows, night }:
-  { dressing: Dressing; castShadows: boolean; night: boolean }) {
+export function SiteDressing({ landmarks, dressing, castShadows, night }:
+  { landmarks: LandmarksFile | null; dressing: Dressing; castShadows: boolean; night: boolean }) {
   return (
     <>
       <Suspense fallback={null}>
-        <Trees trees={dressing.trees} castShadows={castShadows} />
+        <Trees landmarks={landmarks} trees={dressing.trees} castShadows={castShadows} />
       </Suspense>
       <Suspense fallback={null}>
         <Vehicles dressing={dressing} night={night} />

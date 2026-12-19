@@ -5,7 +5,8 @@ import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedMesh, Matrix4, type Mesh, MeshStandardMaterial,
   Quaternion, SRGBColorSpace, TextureLoader, Vector3,
 } from "three";
-import type { Dressing, TreeKind } from "../catalog/types";
+import { Woodland } from "./Woodland";
+import type { Dressing, LandmarksFile, TreeKind } from "../catalog/types";
 import { LEAVES_URL, LOW_POWER, TREES_URL } from "./assets";
 
 // Trees from scanned Poly Haven trees (blender/export_trees.py): per species a
@@ -92,7 +93,7 @@ function leafMaterial(map: MeshStandardMaterial["map"]) {
   return m;
 }
 
-export function Trees({ trees, castShadows }: { trees: Dressing["trees"]; castShadows: boolean }) {
+export function Trees({ trees, castShadows, landmarks }: { landmarks: LandmarksFile | null; trees: Dressing["trees"]; castShadows: boolean }) {
   const { nodes } = useGLTF(TREES_URL());
   const atlas = useLoader(TextureLoader, LEAVES_URL());
   const parts = useMemo(() => {
@@ -139,6 +140,8 @@ export function Trees({ trees, castShadows }: { trees: Dressing["trees"]; castSh
 
   return (
     <>
+      {landmarks?.landmarks.map((park) => park.kind === "park" && park.grounds?.length
+        ? <Woodland key={park.label} park={park} existing={trees} atlas={atlas} /> : null)}
       {groups.map((g) => (
         <group key={g.key}>
           <Part list={g.list} geometry={parts.geo(g.leaves)} material={parts.leaves} tinted castShadow={castShadows} />

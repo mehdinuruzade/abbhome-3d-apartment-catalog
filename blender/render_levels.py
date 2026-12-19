@@ -403,6 +403,29 @@ def tree_templates(rng):
     return out
 
 
+def extend_park_trees(landmarks):
+    """Continue the nearby tree belt into the woodland in the location render."""
+    sys.path.insert(0, HERE)
+    import site_context as sc
+
+    rng = random.Random(154661609)
+    for park in landmarks:
+        if park["kind"] != "park" or not park.get("grounds"):
+            continue
+        bounds = park["grounds"]
+        xs, ys = zip(*bounds)
+        for u in range(math.floor(min(xs)), math.ceil(max(xs)), 13):
+            for v in range(math.floor(min(ys)), math.ceil(max(ys)), 13):
+                x, y = u + rng.random() * 13, v + rng.random() * 13
+                if math.hypot(x - 17.3, y - 13.5) <= sc.RADIUS or not sc.inside(x, y, bounds):
+                    continue
+                if math.sin(x / 32) + math.cos(y / 43) + rng.random() < -0.83 or rng.random() < 0.12:
+                    continue
+                if any(sc._distance_to(x, y, p) < p["width"] / 2 + 4 for p in park.get("paths", [])):
+                    continue
+                DRESSING["trees"].append([x, y, rng.choice(["pine", "pine", "round"]), 1.1])
+
+
 def plant_trees(rng, reach):
     for obj in bpy.data.objects:
         if obj.name.startswith(("Site_trees", "Context_trees")):
@@ -566,6 +589,11 @@ elif MODE == "location":
     for obj in bpy.data.objects:
         if obj.name.startswith(("Site_cars", "Site_lamps", "Context_lamps", "Context_cars", "Site_people", "Site_bay")):
             obj.hide_render = True
+        # Overlapping road strips at the junction by the park can shadow
+        # each other. Keep them visible to the camera and receiving shadows.
+        if obj.name.startswith(("Context_streets", "Context_paths", "Context_sidewalks", "Context_kerbs", "Site_roads")):
+            obj.visible_shadow = False
+            obj.visible_diffuse = False
     scene.view_settings.exposure = -0.55
     green = {"grass", "hedge", "foliage", "foliage_dark", "flowers"}
     road = {"asphalt"}
@@ -593,10 +621,11 @@ elif MODE == "location":
                 for slot in obj.material_slots:
                     slot.material = project
     far_ground("ground")
-    plant_trees(rng, 700)
-    cam = camera(Vector((50.0, 45.0, 0.0)), Vector((0.42, 0.55, 0.72)), 2000.0, ortho=640.0)
     with open(os.path.join(HERE, "..", "web", "landmarks.json")) as f:
         landmarks = json.load(f)["landmarks"]
+    extend_park_trees(landmarks)
+    plant_trees(rng, 700)
+    cam = camera(Vector((50.0, 45.0, 0.0)), Vector((0.42, 0.55, 0.72)), 2000.0, ortho=640.0)
     plot = [to_pixel(cam, (x, y, 0)) for r in json.loads(json.dumps([list(p) for p in scene["plot"]]))
             for x, y in ((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3]))]
     write("location", cam, {

@@ -179,7 +179,7 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
         {/* Roof plant, but not on a tower cut open (floor view, dollhouse). */}
         <Rooftops catalog={catalog} skip={clipAt !== null ? clipTower : null} />
         <NightGlow catalog={catalog} visible={props.time === "night"} />
-        <SiteDressing dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"} />
+        <SiteDressing landmarks={catalog.landmarks} dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"} />
         <Surroundings dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"}
           clearings={clearings} />
         {/* No landmark or street labels in any view from inside the apartment, the balcony included. */}

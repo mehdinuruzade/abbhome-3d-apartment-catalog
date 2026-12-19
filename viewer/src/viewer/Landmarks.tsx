@@ -31,7 +31,7 @@ function inside([x, y]: [number, number], pts: [number, number][]) {
 
 /** Where the distant city must leave room for a landmark: [x, y, radius]. */
 export function landmarkClearings(data: LandmarksFile | null): [number, number, number][] {
-  return (data?.landmarks ?? []).map((l) => {
+  return (data?.landmarks ?? []).filter((l) => l.kind !== "park").map((l) => {
     const pts = [...(l.outline ?? []), ...(l.grounds ?? [])];
     const r = Math.max(15, ...pts.map(([x, y]) => Math.hypot(x - l.at[0], y - l.at[1])));
     return [l.at[0], l.at[1], r + 10];
@@ -50,7 +50,7 @@ export function Landmarks({ catalog, visible }: { catalog: Catalog; visible: boo
     const block = (catalog.dressing.blocks ?? []).find(([, , outline]) => inside(l.at, outline));
     return {
       ...l,
-      roof: l.height ?? block?.[0] ?? DEFAULT_HEIGHT,
+      roof: l.kind === "park" ? 0.2 : l.height ?? block?.[0] ?? DEFAULT_HEIGHT,
       massing: !block && !!l.outline,
       distance: Math.hypot(l.at[0] - catalog.centre[0], l.at[1] - catalog.centre[1]),
     };
@@ -105,12 +105,12 @@ function LandmarkMarker({ landmark: l, show }: { landmark: Placed; show: boolean
           <>
             {/* The plot, tinted on the ground with its edge drawn. */}
             <mesh geometry={yard.fill} position={[0, 0, 0.08]} renderOrder={1}>
-              <meshBasicMaterial color={colour} transparent opacity={0.16} depthWrite={false} side={DoubleSide} toneMapped={false} />
+              <meshBasicMaterial color={colour} transparent opacity={l.kind === "park" ? 0.05 : 0.16} depthWrite={false} side={DoubleSide} toneMapped={false} />
             </mesh>
             <Line points={yard.ring} color={colour} lineWidth={2} dashed dashSize={2} gapSize={1.2} />
           </>
         )}
-        <Line points={ring} color={colour} lineWidth={3} />
+        {l.kind !== "park" && <Line points={ring} color={colour} lineWidth={3} />}
         <Line points={[[x, y, l.roof], [x, y, l.roof + POLE]]} color={colour} lineWidth={2} />
         <mesh position={[x, y, l.roof + 0.4]}>
           <sphereGeometry args={[0.7, 16, 12]} />
@@ -123,7 +123,7 @@ function LandmarkMarker({ landmark: l, show }: { landmark: Placed; show: boolean
             <span className="landmark-icon"><svg viewBox="0 0 24 24" aria-hidden="true">{LANDMARK_ICON[l.kind]}</svg></span>
             <span>
               <strong>{lang === "az" ? l.label_az : l.label}</strong>
-              <small>{lang === "az" ? l.label : l.label_az} · {t.away(l.distance)}</small>
+              <small>{l.alias ?? (lang === "az" ? l.label : l.label_az)} · {t.away(l.distance)}</small>
             </span>
           </div>
         </Html>
@@ -194,8 +194,17 @@ function useTowerOcclusion(ref: RefObject<HTMLElement>, anchor: Vector3, key: un
     if (!ref.current) return;
     const at = onScreen(camera, anchor);
     const [w, h] = at ? size() : [0, 0];          // measured only when on screen (hidden ones measure 0)
-    const covered = !at || labelBlocked(at[0] - w / 2, at[1] - h - 6, at[0] + w / 2, at[1] - 6);
-    ref.current.style.opacity = covered || behindTower(camera, anchor) ? "0" : "1";
+    if (!at || behindTower(camera, anchor)) {
+      ref.current.style.opacity = "0";
+      return;
+    }
+    // Near the rail or screen edge, let the card extend to one side of
+    // its pole. Never move a marker whose anchor is itself off screen.
+    const [x, y] = at;
+    const left = x < CANVAS.left || x > CANVAS.left + CANVAS.width || y > CANVAS.top + CANVAS.height
+      ? undefined : [x - w/2, x - w - 6, x + 6].find((l) => !labelBlocked(l, y - h - 6, l + w, y - 6));
+    if (left !== undefined) ref.current.style.transform = `translate(${left - x}px, -100%)`;
+    ref.current.style.opacity = left === undefined ? "0" : "1";
   });
 }
 

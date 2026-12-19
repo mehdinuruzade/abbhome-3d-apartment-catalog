@@ -63,13 +63,15 @@ export interface Tower {
   offset: [number, number];
 }
 
-export type LandmarkKind = "school" | "kindergarten" | "mall" | "government";
+export type LandmarkKind = "school" | "kindergarten" | "mall" | "government" | "park";
 
 /** A named place round the site (landmarks.json, from OpenStreetMap), building metres. */
 export interface Landmark {
   label: string;              // "School No. 94"
   label_az: string;           // "94 saylı orta məktəb"
   kind: LandmarkKind;
+  alias?: string;
+  paths?: { width: number; points: [number, number][] }[];
   name: string;               // as mapped
   at: [number, number];
   outline: [number, number][] | null;    // the building

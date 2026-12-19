@@ -54,10 +54,11 @@ export const DARK_FLOORS: Record<RoomKind, string> = {
 };
 
 export const LANDMARK_COLOUR: Record<LandmarkKind, string> = {
-  school: "#d18f00", kindergarten: "#d9487f", mall: "#7247c9", government: "#1d7a58",
+  park: "#23743d", school: "#d18f00", kindergarten: "#d9487f", mall: "#7247c9", government: "#1d7a58",
 };
 
 export const LANDMARK_ICON: Record<LandmarkKind, ReactNode> = {
+  park: <path d="M12 1 5 10h3l-5 6h3l-3 3h8v4h2v-4h8l-3-3h3l-5-6h3z" />,
   school: <path d="M12 4 2 9l10 5 8-4v6h2V9L12 4zm-6 8.2V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.8l-6 3-6-3z" />,
   kindergarten: <path d="M12 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm-5 7h10l-1.5 5H14l-.6 6h-2.8l-.6-6H8.5L7 10z" />,
   mall: <path d="M7 7V6a5 5 0 0 1 10 0v1h3l-1 14H5L4 7h3zm2 0h6V6a3 3 0 0 0-6 0v1z" />,
