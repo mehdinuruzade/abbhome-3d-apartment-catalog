@@ -73,6 +73,7 @@ const en = {
 
   // Filters and results
   find: "Find an apartment",
+  searchApartment: "Apartment number or layout",
   findTab: "Find",
   savedTab: (n: number) => `Saved (${n})`,
   of: (n: number, total: number) => `${n} of ${total}`,
@@ -388,6 +389,7 @@ const az: Strings = {
   sunStudyButton: "Günəş tədqiqi: tarix və saata görə günəş",
 
   find: "Mənzil axtarışı",
+  searchApartment: "Mənzil nömrəsi və ya plan tipi",
   findTab: "Axtarış",
   savedTab: (n) => `Seçilmişlər (${n})`,
   of: (n, total) => `${n} / ${total}`,
@@ -690,6 +692,7 @@ const ru: Strings = {
   sunStudyButton: "Инсоляция: солнце по дате и времени",
 
   find: "Подбор квартиры",
+  searchApartment: "Номер или тип квартиры",
   findTab: "Подбор",
   savedTab: (n) => `Избранное (${n})`,
   of: (n, total) => `${n} из ${total}`,

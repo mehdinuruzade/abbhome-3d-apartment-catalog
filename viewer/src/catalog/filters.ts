@@ -1,6 +1,7 @@
 import type { Apartment, Status } from "./types";
 
 export interface Filters {
+  query: string;
   tower: string | null;       // null = any
   rooms: number | null;       // room count, null = any
   floorMin: number;
@@ -17,6 +18,7 @@ export function openFilters(apartments: Apartment[]): Filters {
   const floors = apartments.map((a) => a.floor);
   const areas = apartments.map((a) => a.area_m2);
   return {
+    query: "",
     tower: null,
     rooms: null,
     floorMin: Math.min(...floors),
@@ -33,7 +35,12 @@ export function isFiltering(f: Filters, open: Filters): boolean {
   return (Object.keys(f) as (keyof Filters)[]).some((k) => f[k] !== open[k]);
 }
 
+const compact = (value: string) => value.toUpperCase().replace(/[\s\-–—]/g, "");
 export function matches(a: Apartment, f: Filters): boolean {
+  if (f.query) {
+    const q = compact(f.query);
+    if (!compact(a.number).includes(q) && !compact(a.type).startsWith(q) && compact(a.id) !== q) return false;
+  }
   return (
     (f.tower === null || a.tower === f.tower) &&
     (f.rooms === null || a.room_count === f.rooms) &&

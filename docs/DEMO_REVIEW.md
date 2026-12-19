@@ -2,6 +2,8 @@
 
 See the [project guide](PROJECT_GUIDE.md) for the lessons to carry into the next vendor model and the complete rebuild sequence.
 
+The current glass controls are shown in the [desktop catalog](demo/glass-desktop.jpg), [phone search](demo/glass-search.jpg) and [apartment mini plan](demo/glass-minimap.jpg). The earlier screenshots below document the model and walkthrough.
+
 [Desktop overview](demo/complex.jpg) · [Tower A façade](demo/facade.jpg) · [Phone overview](demo/mobile.jpg) · [Phone floor plan](demo/mobile-floor.jpg) · [Apartment details](demo/apartment.jpg)
 
 These screenshots show a local demo with sample inventory. Prices and availability may change.

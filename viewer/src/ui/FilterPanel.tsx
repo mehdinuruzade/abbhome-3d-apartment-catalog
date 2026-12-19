@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import type { Filters } from "../catalog/filters";
 import type { Apartment, Status } from "../catalog/types";
@@ -38,6 +38,7 @@ const desktopLayout = "(min-width: 720px) and (min-height: 501px)";
 export function FilterPanel(props: Props) {
   const { apartments, matching, filters, open, onChange, showStatus, onShowStatus, saved } = props;
   const t = useT();
+  const search = useRef<HTMLInputElement>(null);
   const [expanded, setExpanded] = useState(() => matchMedia(desktopLayout).matches);
   useEffect(() => {
     const desktop = matchMedia(desktopLayout);
@@ -61,13 +62,19 @@ export function FilterPanel(props: Props) {
   const active = (Object.keys(filters) as (keyof Filters)[]).filter((k) => filters[k] !== open[k])
     .map((k) => (k.startsWith("floor") ? "floor" : k.startsWith("area") ? "area" : k.startsWith("price") ? "price" : k));
   const activeCount = new Set(active).size;
+  const results = <ResultList {...props} onSelect={chooseApartment} list={matching} empty={t.noResults} label={t.results} sortable />;
 
   return (
     <section className={["panel filters", expanded && "expanded"].filter(Boolean).join(" ")} aria-label={t.find}>
       <button className="panel-toggle" aria-label={t.find} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
+        <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+          {expanded ? <path d="M3 7h4m6 0h8M3 17h9m6 0h3M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" />
+            : <><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></>}
+        </svg>
         <span className="panel-title">{t.find}</span>
-        <span className={activeCount ? "count-pill on" : "count-pill"}>{t.of(matching.length, apartments.length)}</span>
+        <span aria-live="polite" className={activeCount ? "count-pill on" : "count-pill"}>
+          <span>{t.of(matching.length, apartments.length)}</span><strong>{matching.length}</strong>
+        </span>
         <svg className="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {expanded && (
@@ -82,6 +89,22 @@ export function FilterPanel(props: Props) {
           </div>
           {tab === "find" ? (
             <div className="filter-body">
+              <div className="unit-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
+                <input ref={search} type="search" placeholder={t.searchApartment} aria-label={t.searchApartment}
+                  value={filters.query} autoComplete="off" spellCheck={false} enterKeyHint="search"
+                  onChange={(e) => set({ query: e.target.value.trimStart() })}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    if (matching.length === 1) chooseApartment(matching[0]);
+                    e.currentTarget.blur();
+                  }} />
+                {filters.query && <button aria-label={t.clearSelection} onClick={() => {
+                  set({ query: "" });
+                  search.current?.focus();
+                }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6" /></svg></button>}
+              </div>
+              {filters.query && results}
               <fieldset>
                 <legend>{t.towerLegend}</legend>
                 <div className="chips">
@@ -155,7 +178,7 @@ export function FilterPanel(props: Props) {
                   {t.clearFilters}
                 </button>
               )}
-              <ResultList {...props} onSelect={chooseApartment} list={matching} empty={t.noResults} label={t.results} sortable />
+              {!filters.query && results}
             </div>
           ) : (
             <div className="filter-body">
@@ -164,7 +187,7 @@ export function FilterPanel(props: Props) {
             </div>
           )}
           {tab === "find" && (
-            <button className="primary show-results" onClick={() => { setExpanded(false); props.onShowResults(); }}>
+            <button className="primary show-results" disabled={!matching.length} onClick={() => { setExpanded(false); props.onShowResults(); }}>
               {t.showOnBuilding(matching.length)}
             </button>
           )}
