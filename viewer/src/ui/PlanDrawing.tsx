@@ -234,7 +234,7 @@ function symbol({ kind, w, d }: Item): ReactNode {
         </>
       );
     case "toilet":
-      return <>{box(-0.2, 0, 0.4, 0.18, "pf", 0.03)}<ellipse cx={0} cy={0.42} rx={0.18} ry={0.24} className="pf" /></>;
+      return <>{box(-0.2, 0, 0.4, 0.18, "pf", 0.03)}<ellipse cx={0} cy={(d + 0.18) / 2} rx={0.18} ry={(d - 0.18) / 2} className="pf" /></>;
     case "basin":
       return <>{box(l, 0, w, d)}<ellipse cx={0} cy={d / 2 + 0.02} rx={w * 0.33} ry={d * 0.3} className="pf-water" /></>;
     case "washer":

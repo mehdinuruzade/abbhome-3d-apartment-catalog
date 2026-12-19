@@ -397,7 +397,7 @@ function furnish(b: Builder, apt: Apartment, items: ReturnType<typeof interiorOf
         break;
       case "desk": desk(b, w, d, room); break;
       case "chair": b.piece("dining_chair_02", 0, d / 2, 0, 0, 1); break;
-      case "armchair": b.piece("modern_arm_chair_01", 0, d / 2, 0, 0, Math.min(1, w / 0.82, d / 0.95)); break;
+      case "armchair": b.piece("modern_arm_chair_01", 0, d / 2, 0, 0, Math.min(1, w / 0.82, d / 0.987)); break;
       case "sofa": sofa(b, w, d, it.glassBack); break;
       case "coffee_table":
         b.piece("modern_coffee_table_01", 0, d / 2, 0, Math.PI / 2, Math.min(1.1, w / 1.2, d / 0.6) * 1.0);
@@ -414,7 +414,7 @@ function furnish(b: Builder, apt: Apartment, items: ReturnType<typeof interiorOf
       case "basin": basin(b, w, d); break;
       case "washer": washer(b, w, d); break;
       case "bistro":
-        b.piece("outdoor_table_chair_set_01", 0, d / 2, 0, Math.PI / 2, Math.max(0.8, Math.min(1, w / 1.717)));
+        b.piece("outdoor_table_chair_set_01", 0, d / 2, 0, Math.PI / 2, Math.min(1, w / 1.717, d / 0.742));
         break;
       case "plant": {
         const big = w >= 0.48;
@@ -729,9 +729,10 @@ function shower(b: Builder, w: number, d: number) {
   const l = -w / 2, r = w / 2;
   b.box("ceramic", l, 0, 0, r, d, 0.04, 0.01);
   b.box("steel", -0.06, d / 2 - 0.06, 0.04, 0.06, d / 2 + 0.06, 0.043);
-  b.box("glass", l + 0.02, d - 0.02, 0.04, r - 0.3, d - 0.01, 2.0);
-  b.box("chrome", l + 0.01, d - 0.025, 0.04, l + 0.03, d - 0.005, 2.0);
-  b.box("chrome", l + 0.02, d - 0.025, 1.98, r - 0.3, d - 0.005, 2.0);
+  // Leave a walk-in opening on the aisle side of the screen.
+  b.box("glass", l + 0.58, d - 0.02, 0.04, r - 0.02, d - 0.01, 2.0);
+  b.box("chrome", r - 0.03, d - 0.025, 0.04, r - 0.01, d - 0.005, 2.0);
+  b.box("chrome", l + 0.58, d - 0.025, 1.98, r - 0.02, d - 0.005, 2.0);
   // Rain head on an arm, mixer.
   b.box("chrome", -0.01, 0, 2.05, 0.01, 0.3, 2.07);
   b.cyl("chrome", 0, 0.3, 2.02, 2.04, 0.11, 0.11, 32);

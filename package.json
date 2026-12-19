@@ -4,6 +4,7 @@
   "type": "module",
   "description": "3D apartment catalog (proof of concept for abbhome.az). The catalog is in viewer/, the data API in server/ (local) and netlify/functions/ (Netlify).",
   "scripts": {
+    "check:layouts": "node blender/plans/export_interiors.mjs --check",
     "demo": "node run-demo.mjs"
   },
   "dependencies": {

@@ -49,7 +49,7 @@ const FLOOR = Number(args[0] ?? 5);
 const OUT = resolve(args[1] ?? `${ROOT}/blender/plans/interiors.json`);
 const TOWER = "A";
 
-const { doorLeafTip, interiorOf } = await import(pathToFileURL(`${ROOT}/viewer/src/catalog/interior.ts`).href);
+const { doorLeafTip, interiorOf, OPPOSITE } = await import(pathToFileURL(`${ROOT}/viewer/src/catalog/interior.ts`).href);
 const cellsFile = JSON.parse(readFileSync(`${ROOT}/web/cells.json`, "utf8"));
 const aptsFile = JSON.parse(readFileSync(`${ROOT}/web/apartments.json`, "utf8"));
 
@@ -100,6 +100,8 @@ if (check) {
   }
   // A rendered plan is reused by type. Compare in the reference tower's
   // coordinates before relying on that one image for every copy.
+  const { checkFurnishing } = await import(pathToFileURL(`${ROOT}/viewer/src/checkFurnishing.ts`).href);
+  let pieces = 0;
   const layouts = new Map(apartments.map((a) => [a.type, a]));
   // A translated half-millimetre coordinate can round either way.
   const samePoint = (p, q) => p.every((v, i) => Math.abs(Math.round(v * 1000) - Math.round(q[i] * 1000)) <= 1);
@@ -111,7 +113,16 @@ if (check) {
     const source = catalog.towers.find((t) => t.id === apt.tower);
     const sign = source.turn === tower.turn ? 1 : -1;
     const transform = (p) => r3(p.map((v, i) => tower.offset[i] + sign * (v - source.offset[i])));
-    const doors = interiorOf(catalog, apt).doors.map((d) => planDoor(d, transform));
+    const interior = interiorOf(catalog, apt);
+    const issues = checkFurnishing(catalog, apt);
+    if (issues.length) throw new Error(`${apt.id}: ${issues.join("; ")}`);
+    pieces += interior.items.length;
+    if (plan.items.length !== interior.items.length || interior.items.some((it, i) => {
+      const ref = plan.items[i];
+      return it.kind !== ref.kind || (sign < 0 ? OPPOSITE[it.facing] : it.facing) !== ref.facing ||
+        !samePoint(transform(it.at), ref.at) || !samePoint([it.w, it.d], [ref.w, ref.d]);
+    })) throw new Error(`${apt.id} furnishings differ from the shared plan ${plan.id}.`);
+    const doors = interior.doors.map((d) => planDoor(d, transform));
     const entries = doors.filter((d) => d.entrance);
     const [entry] = entries;
     if (entries.length !== 1 || !samePoint(entry.tip, samePoint(entry.hinge, entry.a) ? entry.b : entry.a)) {
@@ -121,7 +132,7 @@ if (check) {
       throw new Error(`${apt.id} door positions differ from ${plan.id}. Check the layout and tower orientation.`);
     }
   }
-  console.log(`Checked ${aptsFile.apartments.length} apartments against ${layouts.size} plans, one closed entrance each.`);
+  console.log(`Checked ${aptsFile.apartments.length} apartments against ${layouts.size} plans, ${pieces} items, walking routes and one closed entrance each.`);
   process.exit(0);
 }
 writeFileSync(OUT, JSON.stringify(out, null, 1));

@@ -60,7 +60,7 @@ export function itemRect(item: Item, u0 = -item.w / 2, v0 = 0, u1 = item.w / 2, 
   return [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
 }
 
-const overlaps = (a: Rect, b: Rect) =>
+export const overlaps = (a: Rect, b: Rect) =>
   a[0] < b[2] - 0.001 && b[0] < a[2] - 0.001 && a[1] < b[3] - 0.001 && b[1] < a[3] - 0.001;
 const within = (r: Rect, o: Rect) =>
   r[0] > o[0] - EPS && r[1] > o[1] - EPS && r[2] < o[2] + EPS && r[3] < o[3] + EPS;
@@ -183,6 +183,23 @@ export function interiorOf(catalog: Catalog, apt: Apartment): Interior {
 
 export const WALL_THICKNESS: Record<WallKind, number> = { outer: 0.22, inner: 0.1, window: 0.22, glazing: 0.12, railing: 0.06 };
 
+/** Solid walls close the corners. Glass ends at its jamb. Allow an extra
+ * reveal for blinds and curtains where tall pieces meet a window end-on. */
+export function wallRect(w: Wall, reveal = 0, trim = 0): Rect {
+  const t = WALL_THICKNESS[w.kind] / 2 + trim;
+  const end = w.kind === "outer" || w.kind === "inner" ? t : 0;
+  const alongX = Math.abs(w.a[1] - w.b[1]) < 0.001;
+  const dx = alongX ? end : t + reveal, dy = alongX ? t + reveal : end;
+  return [Math.min(w.a[0], w.b[0]) - dx, Math.min(w.a[1], w.b[1]) - dy,
+    Math.max(w.a[0], w.b[0]) + dx, Math.max(w.a[1], w.b[1]) + dy];
+}
+
+export function needsSolidWall(kind: ItemKind) {
+  return ["bed", "kitchen", "fridge", "wardrobe", "hall_storage", "tv_unit"].includes(kind);
+}
+
+export const GLASS_CLEARANCE = 0.16;
+
 // ------------------------------------------------------------------ fit --
 
 /** The item moved off the walls it was set into: the layout puts backs on the
@@ -199,12 +216,7 @@ function fitted(item: Item, walls: Wall[]): Item & { glassBack: boolean } {
   let back = 0, front = 0, left = 0, right = 0;
   let glassBack = false;
   for (const w of walls) {
-    if (w.kind === "railing") continue;
-    const t = WALL_THICKNESS[w.kind] / 2 + 0.004;
-    const horizontal = Math.abs(w.a[1] - w.b[1]) < 1e-3;
-    const [x0, y0, x1, y1] = horizontal
-      ? [Math.min(w.a[0], w.b[0]) - (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[1] - t, Math.max(w.a[0], w.b[0]) + (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[1] + t]
-      : [w.a[0] - t, Math.min(w.a[1], w.b[1]) - (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[0] + t, Math.max(w.a[1], w.b[1]) + (w.kind === "outer" || w.kind === "inner" ? t : 0)];
+    const [x0, y0, x1, y1] = wallRect(w, 0, 0.004);
     const [pa, pb] = [toLocal(x0, y0), toLocal(x1, y1)];
     const [a0, a1] = [Math.min(pa[0], pb[0]), Math.max(pa[0], pb[0])];
     const [b0, b1] = [Math.min(pa[1], pb[1]), Math.max(pa[1], pb[1])];
@@ -436,9 +448,14 @@ interface Against { tall?: boolean; align?: Align[]; range?: [number, number]; c
 class Layout {
   private items: Interior["items"] = [];
   private room = 0;
+  private wallBoxes: Rect[];
+  private glass: Rect[];
 
   constructor(private apt: Apartment, private pieces: Piece[], private doors: Span[],
-    private windows: Span[], private blocked: Rect[], private walls: Wall[]) {}
+    private windows: Span[], private blocked: Rect[], private walls: Wall[]) {
+    this.wallBoxes = walls.map((w) => wallRect(w));
+    this.glass = walls.filter((w) => w.kind === "window" || w.kind === "glazing").map((w) => wallRect(w, GLASS_CLEARANCE));
+  }
 
   all(): Interior["items"] {
     const baths = this.apt.rooms.filter((r) => r.kind === "bathroom").sort((a, b) => b.area_m2 - a.area_m2);
@@ -477,7 +494,9 @@ class Layout {
   /** The best spot for a w x d piece backed against side `side` of R, or null. */
   private against(R: Rect, side: Facade, kind: ItemKind, w: number, d: number, o: Against = {}): Item | null {
     const line = { S: R[1], N: R[3], W: R[0], E: R[2] }[side];
-    for (const [a, b] of this.runs(R, side, o.tall ?? false, o.range)) {
+    const runs = this.runs(R, side, o.tall ?? false, o.range);
+    if (o.align?.[0] === "end") runs.reverse();
+    for (const [a, b] of runs) {
       if (b - a < w - 1e-6) continue;
       const prefs = (o.align ?? ["centre"]).map((k) => (k === "start" ? a : k === "end" ? b - w : (a + b - w) / 2));
       const sweep = Array.from({ length: Math.floor((b - a - w) / 0.1) + 1 }, (_, k) => a + k * 0.1)
@@ -504,7 +523,7 @@ class Layout {
         probe.at = [centre[0] + dx - fx * d / 2, centre[1] + dy - fy * d / 2];
         const r = itemRect(probe);
         const room: Rect = [R[0] + margin, R[1] + margin, R[2] - margin, R[3] - margin];
-        if (within(r, room) && !this.blocked.some((b) => overlaps(b, r))) return probe;
+        if (within(r, room) && this.fits(probe, R, 0)) return probe;
       }
     }
     return null;
@@ -512,8 +531,14 @@ class Layout {
 
   private fits(item: Item, R: Rect, clear: number) {
     const r = itemRect(item);
-    return within(r, R) && !this.blocked.some((b) => overlaps(b, r)) &&
-      (clear === 0 || within(itemRect(item, -item.w / 2, item.d, item.w / 2, item.d + clear), R));
+    if (item.w <= 0 || item.d <= 0 || !within(r, R) || this.blocked.some((b) => overlaps(b, r)) ||
+        this.wallBoxes.some((b) => overlaps(b, r)) ||
+        (needsSolidWall(item.kind) && this.glass.some((b) => overlaps(b, r)))) return false;
+    if (!clear) return true;
+    // A working aisle may share empty floor with another aisle. It must be
+    // usable even when the neighbouring furniture was fitted first.
+    const aisle = itemRect(item, -item.w / 2, item.d, item.w / 2, item.d + clear);
+    return within(aisle, R) && !this.items.some((other) => other.kind !== "rug" && overlaps(aisle, itemRect(other)));
   }
 
   private add(item: Item, clear = 0) {
@@ -525,7 +550,12 @@ class Layout {
   /** R's sides, the ones with the longest solid wall first. */
   private sidesBySolid(R: Rect, skip: Facade[] = []): Facade[] {
     return (["S", "N", "W", "E"] as Facade[]).filter((s) => !skip.includes(s))
-      .sort((a, b) => this.longestRun(R, b, true) - this.longestRun(R, a, true));
+      .sort((a, b) => {
+        // A rotated copy can lose a millimetre at a neighbouring cell.
+        // Keep the stable wall order for tied runs in the shared plan.
+        const delta = this.longestRun(R, b, true) - this.longestRun(R, a, true);
+        return Math.abs(delta) <= 0.001001 ? 0 : delta;
+      });
   }
 
   private bedroom(R: Rect) {
@@ -534,29 +564,35 @@ class Layout {
     let bedSide: Facade | null = null;
     for (const side of this.sidesBySolid(R)) {
       if ((along(side) ? H : W) < 2.0 + 0.7) continue;
-      const group = this.against(R, side, "bed", bw + 1.0, 2.0, { tall: true, clear: 0.6 })
-        ?? this.against(R, side, "bed", bw + 1.0, 2.0, { clear: 0.6 });
+      const length = (along(side) ? H : W) < 2.8 ? 1.9 : 2;
+      const group = this.against(R, side, "bed", bw + 1.0, length, { tall: true, clear: 0.6 });
       if (!group) continue;
-      this.add({ ...group, w: bw }, 0.6);
+      const bed = { ...group, w: bw };
+      this.add(bed, 0.6);
+      // Keep the turn around the foot clear even if a cupboard fits in
+      // the corner. Allow both bedside tables in the headboard zone.
+      this.blocked.push(itemRect(bed, -bw / 2 - 0.66, 0.42, bw / 2 + 0.66, length + 0.6));
       for (const u of [-1, 1]) {
         this.add({ ...group, kind: "nightstand", at: itemPoint(group, u * (bw / 2 + 0.27), 0), w: 0.45, d: 0.4 });
       }
       bedSide = side;
       break;
     }
-    for (const side of this.sidesBySolid(R, bedSide ? [bedSide] : [])) {
-      const run = this.longestRun(R, side, true);
-      if (run < 1.0) continue;
-      const item = this.against(R, side, "wardrobe", Math.min(2.0, run), 0.6, { tall: true, align: ["start", "end"], clear: 0.6 });
-      if (item) { this.add(item, 0.6); break; }
+    const sides = this.sidesBySolid(R, bedSide ? [bedSide] : []);
+    if (bedSide) sides.push(bedSide);
+    storage: for (const width of [2, 1.6, 1.2, 1]) {
+      for (const side of sides) {
+        const item = this.against(R, side, "wardrobe", width, 0.6, { tall: true, align: ["start", "end"], clear: 0.6 });
+        if (item) { this.add(item, 0.6); break storage; }
+      }
     }
     if (area(R) >= 12.5 && Math.max(W, H) > 5) {
       const bright = (["S", "N", "W", "E"] as Facade[]).filter((s) => s !== bedSide)
         .sort((a, b) => this.windowLength(R, b) - this.windowLength(R, a));
       for (const side of bright) {
-        const desk = this.against(R, side, "desk", 1.2, 0.6);
+        const desk = this.against(R, side, "desk", 1.2, 0.5, { clear: 0.6 });
         if (!desk) continue;
-        const chair: Item = { kind: "chair", at: itemPoint(desk, 0, 1.1), w: 0.46, d: 0.46, facing: OPPOSITE[desk.facing] };
+        const chair: Item = { kind: "chair", at: itemPoint(desk, 0, 1.08), w: 0.46, d: 0.58, facing: OPPOSITE[desk.facing] };
         if (!within(itemRect(chair), R) || this.blocked.some((b) => overlaps(b, itemRect(chair)))) continue;
         this.add(desk);
         this.add(chair);
@@ -611,7 +647,7 @@ class Layout {
         align: studio ? [lounge[0] === lo ? "end" : "start"] : ["centre"] });
       if (!sofa) continue;
       this.add({ ...sofa, kind: "rug", at: itemPoint(sofa, 0, 0.6), w: sofaW + 0.4, d: 1.75 });
-      this.add(sofa);
+      this.add(sofa, 0.35);
       if (across >= 3.0) {
         const table: Item = { ...sofa, kind: "coffee_table", at: itemPoint(sofa, 0, 1.3), w: 1.0, d: 0.55 };
         if (this.fits(table, R, 0)) this.add(table);
@@ -667,7 +703,7 @@ class Layout {
   }
 
   private kitchenRun(group: Item, end = 1) {
-    this.add({ ...group, kind: "fridge", at: itemPoint(group, end * (group.w / 2 - 0.36), 0), w: 0.7, d: 0.66 });
+    this.add({ ...group, kind: "fridge", at: itemPoint(group, end * (group.w / 2 - 0.36), 0), w: 0.7, d: 0.66 }, 0.85);
     this.add({ ...group, at: itemPoint(group, -end * 0.36, 0), w: group.w - 0.72 }, 0.9);
   }
 
@@ -675,22 +711,36 @@ class Layout {
     for (const side of this.sidesBySolid(R)) {
       const run = this.longestRun(R, side, true);
       if (run < 1.9) continue;
-      const total = Math.min(run, 4.2);
-      const group = this.against(R, side, "kitchen", total, 0.62, { tall: true, align: ["start", "end"], clear: 0.9 });
+      // Shorten the run at a glazed corner before trying another wall.
+      let group: Item | null = null;
+      for (let total = Math.min(run, 4.2); !group && total >= 2.5; total -= 0.1) {
+        group = this.against(R, side, "kitchen", total, 0.66, { tall: true, align: ["start", "end"], clear: 0.86 });
+      }
       if (!group) continue;
-      this.kitchenRun(group);
+      this.kitchenRun({ ...group, d: 0.62 });
       break;
     }
     const longX = R[2] - R[0] >= R[3] - R[1];
     const centre: Point = [(R[0] + R[2]) / 2, (R[1] + R[3]) / 2];
-    const table = this.free(R, "dining", 1.2, 0.8 + 1.1, longX ? "N" : "E", centre, 0.1)
-      ?? this.free(R, "dining", 1.2, 0.8 + 1.1, longX ? "E" : "N", centre, 0.1);
+    const table = this.free(R, "dining", 1.2, 1.9, longX ? "N" : "E", centre, 0.15)
+      ?? this.free(R, "dining", 1.2, 1.9, longX ? "E" : "N", centre, 0.15)
+      ?? this.free(R, "dining", 0.72, 1.8, longX ? "E" : "N", centre, 0.25);
     if (table) this.add(table);
   }
 
   private bathroom(R: Rect, main: boolean) {
     const [W, H] = [R[2] - R[0], R[3] - R[1]];
+    const compact = Math.min(W, H) < 1.5;
     let wet: Item | null = null;
+    if (compact) {
+      // Across the far end of a narrow bathroom, so the shower opens
+      // down the aisle instead of facing a wall a few centimetres away.
+      const ends: Facade[] = W < H ? ["S", "N"] : ["W", "E"];
+      for (const side of ends) {
+        wet = this.against(R, side, "shower", Math.min(W, H), 0.82);
+        if (wet) break;
+      }
+    }
     if (main && Math.min(W, H) > 1.9) {
       for (const side of this.sidesBySolid(R)) {
         if ((along(side) ? H : W) < 0.75 + 0.55) continue;
@@ -708,11 +758,20 @@ class Layout {
       }
     }
     if (wet) this.add(wet);
-    const compact = Math.min(W, H) < 1.5;
-    for (const [kind, w, d, clear] of [["toilet", 0.48, 0.66, 0.4], ["basin", compact ? 0.45 : 0.6, 0.46, 0.5], ["washer", 0.6, 0.6, 0.5]] as const) {
+    for (const [kind, w, d, clear] of [["toilet", 0.48, compact ? 0.56 : 0.66, compact ? 0.56 : 0.4], ["basin", compact ? 0.45 : 0.6, compact ? 0.38 : 0.46, 0.5], ["washer", 0.6, 0.6, 0.5]] as const) {
       if (kind === "washer" && (!main || area(R) < 5)) continue;
       for (const side of this.sidesBySolid(R)) {
-        const item = this.against(R, side, kind, w, d, { align: ["centre", "start", "end"], clear });
+        // In a galley bathroom keep the basin beyond the open leaf and
+        // group it with the WC along the plumbing wall.
+        let range: [number, number] | undefined;
+        if (compact && wet && along(side) !== along(wet.facing)) {
+          const axis = along(side) ? 0 : 1;
+          const low = wet.at[axis] < (R[axis] + R[axis + 2]) / 2;
+          const offset = kind === "toilet" ? 1.36 : 1.94;
+          const centre = low ? R[axis] + offset : R[axis + 2] - offset;
+          range = [centre - w / 2, centre + w / 2];
+        }
+        const item = this.against(R, side, kind, w, d, { align: ["centre", "start", "end"], clear, range });
         if (item) { this.add(item, clear); break; }
       }
     }
@@ -741,11 +800,14 @@ class Layout {
     const across = longX ? R[3] - R[1] : R[2] - R[0];
     const centre: Point = [(R[0] + R[2]) / 2, (R[1] + R[3]) / 2];
     if (across >= 1.2) {
-      const set = this.free(R, "bistro", 1.3, 0.66, longX ? "N" : "E", centre, 0.08);
+      const set = this.free(R, "bistro", 1.38, 0.66, longX ? "N" : "E", centre, 0.08);
       if (set) this.add(set);
     }
-    for (const side of (longX ? ["N", "S"] : ["E", "W"]) as Facade[]) {
-      const pots = (["start", "end"] as Align[]).map((a) => this.against(R, side, "plant", 0.42, 0.42, { align: [a] }));
+    // Put greenery at the far corners, away from the glazed doorway.
+    const edges: Facade[] = longX ? ["N", "S"] : ["E", "W"];
+    edges.sort((a, b) => this.windowLength(R, a) - this.windowLength(R, b));
+    for (const side of edges) {
+      const pots = (["start", "end"] as Align[]).map((a) => this.against(R, side, "plant", 0.42, 0.42, { align: [a], tall: true }));
       for (const pot of pots) if (pot && !this.blocked.some((b) => overlaps(b, itemRect(pot)))) this.add(pot);
       if (pots.some(Boolean)) break;
     }

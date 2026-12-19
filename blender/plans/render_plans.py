@@ -1101,14 +1101,14 @@ def item(it, seed):
     elif kind == "shower":
         basin(fr, "ceramic", l, 0.0, r, d, 0.0, 0.05, 0.03, 0.02, shape=24, flat=0.97, name="tray")
         part(fr, "steel:0.1", -0.06, d / 2 - 0.06, 0.022, 0.06, d / 2 + 0.06, 0.03, bevel=0.002, name="drain")
-        no_shadow(part(fr, "glass:e3eff0", l, d - 0.015, 0.05, r - 0.3, d + 0.0, CUT - 0.03, bevel=0, name="screen"))
-        part(fr, FRAME, l, d - 0.02, CUT - 0.03, r - 0.3, d + 0.005, CUT - 0.01, bevel=0)
+        no_shadow(part(fr, "glass:e3eff0", l + 0.58, d - 0.015, 0.05, r, d + 0.0, CUT - 0.03, bevel=0, name="screen"))
+        part(fr, FRAME, l + 0.58, d - 0.02, CUT - 0.03, r, d + 0.005, CUT - 0.01, bevel=0)
         cyl(fr, "steel:0.05", 0.0, 0.12, 1.2, 1.22, 0.1, bevel=0.003, name="head")
     elif kind == "toilet":
         part(fr, "ceramic", -0.19, 0.0, 0.0, 0.19, 0.16, 0.8, bevel=0.02, segments=3, name="cistern")
         part(fr, "steel:0.05", -0.06, 0.04, 0.8, 0.06, 0.1, 0.805, bevel=0.003, name="flush")
-        oval(fr, "ceramic", 0.0, 0.4, 0.17, 0.24, 0.0, 0.39, p=2.6, egg=0.3, bevel=0.02, name="bowl")
-        oval(fr, "ceramic", 0.0, 0.405, 0.172, 0.24, 0.39, 0.42, p=2.6, egg=0.3, bevel=0.012, name="lid")
+        oval(fr, "ceramic", 0.0, d / 2 + 0.07, 0.17, d / 2 - 0.09, 0.0, 0.39, p=2.6, egg=0.3, bevel=0.02, name="bowl")
+        oval(fr, "ceramic", 0.0, d / 2 + 0.075, 0.172, d / 2 - 0.09, 0.39, 0.42, p=2.6, egg=0.3, bevel=0.012, name="lid")
     elif kind == "basin":
         part(fr, "wood:oak", l, 0.0, 0.45, r, d - 0.02, 0.69, bevel=0.005, name="vanity")
         basin(fr, "ceramic", l, 0.0, r, d, 0.69, 0.86, 0.07, 0.13, shape=3.2, flat=0.5, name="top")

@@ -47,5 +47,5 @@ export function walkingPlan(catalog: Catalog, apt: Apartment) {
     }
     return [x, y];
   }
-  return { move, roomAt };
+  return { move, roomAt, solids };
 }

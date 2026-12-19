@@ -5,6 +5,8 @@ Baku (towers A, B and C): a proof of concept to connect to abbhome.az.
 
 Start a new vendor model with the [project guide](docs/PROJECT_GUIDE.md). It covers the fixes made for Green by Avant, whole-catalog checks and the engineering handover.
 
+Follow the [mandatory furnishing rules](AGENTS.md) for each layout. Run `npm run check:layouts` from the root with Node 24 and the viewer dependencies installed. The demo build runs this check before publishing.
+
 - `viewer/`: the catalog (React and three.js). See `viewer/README.md`.
 - `server/`: the data API (live statuses and prices, applications, analytics,
   the `/admin` back office). See `server/README.md`.

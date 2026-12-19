@@ -40,22 +40,46 @@ Use this guide when starting a vendor model, changing a shared layout or prepari
 3. **Test with furniture present.** Check the full door sweep, open leaf, handles, tall storage and seating. In B-406, a low console and a hall camera aimed through the studio doorway keep the route clear. On the 1B balcony, the table, chairs and pots need their own footprints so the gap remains walkable.
 4. **Stand in every room.** Avoid camera starts in a swing, against a cabinet or behind an open door. Compare the first view with the mini plan. Preserve interior and balcony door access while the main entrance stays shut.
 
+### Reusable instruction for the next project
+
+> Furnish every apartment for everyday use. Preserve the vendor's measured plan. Reserve the entrance, full door swings, clear routes and operating space before placing furniture. Walk from the front door to each room, window, bed, storage unit, appliance, bathroom fixture and balcony. Demonstrate that doors can open and chairs can pull out. Move optional furniture first when space is tight. Reject blocked layouts, document unknowns, regenerate every affected plan and run the complete catalog checks before release.
+
+### How to apply the rule
+
+- Mark solid walls, jambs, glazing, sills, window openings, curtains, radiators, vents, plumbing and electrical points from the drawings. Measure from finished wall faces. Keep tall cabinets on solid wall runs. Check sightlines and daylight from the entrance and seating.
+- Place beds, wardrobes, cooking facilities, seating and bathroom fixtures before desks, extra dining sets, side tables and plants. Include the physical depth of chair backs, planters and railings. Allow for an open drawer, fridge door, wardrobe door and a person using each piece. Check these motions manually when the model only contains a closed object.
+- Trace the route with the furniture in place. Check each window handle, usable shower opening, space to sit and stand, both sides of each double bed and balcony access with the door open. Verify that someone entering can step aside, close the door and reach storage. Check every distinct and mirrored plan at eye level.
+- For Green, the 1B wardrobe moved to the entry wall to open the foot of the bed and the route to the desk. In 2B the showers open down the aisle. In 2A and 2C the extra desks obstructed bedside access and were removed. Use these examples when choosing between optional furniture and clear floor space.
+
+### Green demo clearance checks
+
+The offline check in `viewer/src/checkFurnishing.ts` traces a 2 cm grid from 50 cm inside the entrance using the walkthrough obstacles. It checks a 62 cm diameter along routes to ordinary destinations and 56 cm for bathroom destinations because Green has 70 cm bathroom openings with projecting jambs. Aim for wider clear paths wherever the plan allows.
+
+| Area | Green design targets |
+| --- | --- |
+| Doors and windows | Reserve the full door sweep and 70 cm on the opposite side. Keep tall pieces and headboards at least 16 cm from glazing. Check for a reachable spot within 95 cm of a window or glazing in each living room, kitchen and bedroom. |
+| Bedroom and hall | Reserve 66 cm along bed sides beyond the nightstands during placement, 60 cm at the foot and wardrobe front, and 70 cm at hall storage. Verify chair pull-out space. |
+| Kitchen and living room | Keep 90 cm at counters, 85 cm at the fridge and 35 cm between the sofa and coffee table. Check a reachable side of the dining set. |
+| Bathroom | Keep 50 cm at basin and washer fronts, at least 40 cm in front of the WC, and a reachable approach to the 58 cm shower opening. |
+
+These are demo design assumptions. The checks sample standing positions and routes and cannot certify accessibility or building code compliance. Obtain the new vendor's door schedules, furniture dimensions, accessibility requirements and turning spaces. Update the generator and tests together for that brief. Record assumptions and flag any missing information before handover.
+
 ## 4. Rebuild and verify
 
-Run commands from the repository root. Install viewer dependencies with `npm install --prefix viewer`. Use a Node version with `node:module` registerHooks support and the project's Blender installation. The examples assume `blender` is on PATH.
+Run commands from the repository root. Install viewer dependencies with `npm ci --prefix viewer`. Use Node 24 as in the demo build and the project's Blender installation. The examples assume `blender` is on PATH.
 
 **After a room layout change**, export apartment data from the matching building model. For a change limited to door or furniture placement, start at the Node export. Changes to tower geometry, cells, site or lighting also require the corresponding [model exports and bakes](HANDOVER.md).
 
 ```sh
 blender --background blender/building.blend --python-exit-code 1 --python blender/export_web.py -- apartments-only
 node blender/plans/export_interiors.mjs
-node blender/plans/export_interiors.mjs --check
+npm run check:layouts
 blender --background --factory-startup --python-exit-code 1 --python blender/plans/render_plans.py
 blender --background --factory-startup --python-exit-code 1 --python blender/package_levels.py
 npm run build --prefix viewer
 ```
 
-The read-only `--check` compares the Blender input with the current generator, then checks door positions for every apartment against its reference type, allowing 1 mm of rounding. A failure can mean the type needs a separate plan. Inspect the source drawing before changing a tolerance. This check cannot detect an old image by itself. Inspect `renders/plans/check.html` and the final WebPs under `web/levels/` after rendering.
+The read-only `npm run check:layouts` compares the Blender input with the current generator. It tests required furnishings, overlaps, clearances and routes in every apartment, then compares door positions and furniture types, sizes, positions and orientations against the shared plan with 1 mm of rounding tolerance. A failure can mean the type needs a separate plan. Inspect the source drawing before changing a tolerance. The demo build stops on failure. The check cannot detect an old image by itself. Inspect `renders/plans/check.html` and the final WebPs under `web/levels/` after rendering.
 
 **For a full catalog check**, start `node run-demo.mjs`, open the [local demo](http://localhost:5173/) and run these in the browser console. The second check builds each apartment and takes longer. Both run on demand in development.
 
@@ -68,6 +92,7 @@ await checks.checkEntranceMeshes()
 | Green reference on 19 December 2026 | Result |
 | --- | --- |
 | Model coverage | 3 towers × 13 residential floors × 9 layouts = 351 apartments |
+| Furnished plan comparison | 7,800 items including rugs, with one closed entrance per apartment |
 | Layout and walking checks | 351 apartments, 156 proposed conversions and 2,145 room or balcony camera positions |
 | Entrance geometry | 3,159 hits from nine probes per door, across all 351 entrances |
 

@@ -203,9 +203,9 @@ function basicParts({ kind, w, d }: Item, h: number): Part[] {
     }
     case "fridge": return [["steel", l, 0, 0, r, d, full ? 1.9 : WALL_H]];
     case "bath": return [["ceramic", l, 0, 0, r, d, 0.55], ["water", l + 0.07, 0.07, 0.55, r - 0.07, d - 0.07, 0.553]];
-    case "shower": return [["ceramic", l, 0, 0, r, d, 0.05], ["glass", l, d - 0.03, 0.05, r, d, full ? 2.0 : WALL_H]];
-    case "toilet": return [["ceramic", -0.19, 0, 0, 0.19, 0.18, 0.78], ["ceramic", -0.17, 0.18, 0, 0.17, 0.66, 0.4]];
-    case "basin": return [["white", l, 0, 0, r, d, 0.8], ["ceramic", -0.2, 0.08, 0.8, 0.2, 0.4, 0.86]];
+    case "shower": return [["ceramic", l, 0, 0, r, d, 0.05], ["glass", l + 0.58, d - 0.03, 0.05, r, d, full ? 2.0 : WALL_H]];
+    case "toilet": return [["ceramic", -0.19, 0, 0, 0.19, 0.18, 0.78], ["ceramic", -0.17, 0.18, 0, 0.17, d, 0.4]];
+    case "basin": return [["white", l, 0, 0, r, d, 0.8], ["ceramic", -0.2, 0.08, 0.8, 0.2, d - 0.04, 0.86]];
     case "washer": return [["white", l, 0, 0, r, d, 0.85], ["dark", -0.18, d - 0.01, 0.28, 0.18, d, 0.64]];
     case "bistro":
       return [["wood", -0.3, d / 2 - 0.3, 0.7, 0.3, d / 2 + 0.3, 0.73], ["dark", -0.04, d / 2 - 0.04, 0, 0.04, d / 2 + 0.04, 0.7],

@@ -5,8 +5,12 @@
 
 [build]
   # Installs the function's package (root package.json), then builds the catalog.
-  command = "npm install && cd viewer && npm ci && npm run build"
+  command = "npm install && npm ci --prefix viewer && npm run check:layouts && npm run build --prefix viewer"
   publish = "viewer/dist"
+
+# The layout check loads the TypeScript generator through node:module registerHooks.
+[build.environment]
+  NODE_VERSION = "24"
 
 [functions]
   directory = "netlify/functions"
