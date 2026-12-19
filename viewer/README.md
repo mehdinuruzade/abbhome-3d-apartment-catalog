@@ -33,14 +33,12 @@ below for every control).
   there zooms in on its plan in floor finishes with every room labelled; zooming
   in by hand labels all rooms once they are big enough to read. At night the rooms
   are lit from inside.
-- **Renders first, 3D on demand** (`src/levels/PlanStage.tsx`, `Scene3D` in
-  `src/ApartmentCatalog.tsx`): the catalog opens on the Blender renders, with
-  nothing to download or draw: the masterplan (hover a tower's floors, click one)
-  and each floor's furnished plan (click an apartment). Search, the floor list,
-  the details panel, Apply and the rest work on top of them. **Explore in 3D**
-  (or **View inside**) starts the live scene: the model is fetched then, with a
-  progress note, and **Back to plans** leaves it. `?mode=3d` in a link opens 3D
-  directly. A project without renders in `web/levels/` runs in 3D throughout.
+- **Live 3D with a plan fallback** (`src/ApartmentCatalog.tsx`). On supported
+  devices the catalog loads the interactive scene immediately, showing the
+  Blender masterplan while it loads. Devices without hardware WebGL 2 use
+  the selectable masterplan and furnished floors from `web/levels/`. Search,
+  availability and apartment details still work. Interior and balcony
+  walkthroughs require 3D. Use `?q=none` to test the fallback.
   - **Device check** (`GPU` in `src/viewer/assets.ts`): no WebGL 2 or software
     drawing → no 3D button, the renders only; phones, few cores, little memory
     or a slow test draw → the light 3D scene; otherwise the full one.

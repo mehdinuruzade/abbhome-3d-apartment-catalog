@@ -197,15 +197,44 @@ def layout(keep, rng):
 
 # ---------------------------------------------------------------- meshes --
 
+def street_mesh(roads):
+    """Roads exist only in the offline ground bake."""
+    verts, faces = [], []
+    for width, pts in roads:
+        for (x, y), (a, b) in zip(pts, pts[1:]):
+            length = math.hypot(a-x, b-y)
+            if length < 0.1:
+                continue
+            dx, dy = (a-x)/length, (b-y)/length
+            r = width/2
+            i = len(verts)
+            for u, v in [(-r/2, -r), (length+r/2, -r), (length+r/2, r), (-r/2, r)]:
+                verts.append((x+dx*u-dy*v, y+dy*u+dx*v, -0.08))
+            faces.append((i, i+1, i+2, i+3))
+    mesh = bpy.data.meshes.new("mapped_roads")
+    mesh.from_pydata(verts, [], faces)
+    mat = bpy.data.materials.new("asphalt_district")
+    mat.diffuse_color = (0.16, 0.16, 0.17, 1)
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new("mapped_roads", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
 def boxes_mesh(name, blocks, mat):
     """One mesh for all blocks: walls with "uv" in window bays (3.3 m) and floors
     (3 m), roofs at uv (0, 0); a wall colour per block (colour attribute)."""
     n = len(blocks)
     verts, faces, uvs, cols = [], [], [], []
-    for b, (x0, y0, x1, y1, h, wall, _) in enumerate(blocks):
+    for b, (x0, y0, x1, y1, h, wall, _, *rotation) in enumerate(blocks):
         z0 = float(terrain(np.array([(x0 + x1) / 2]), np.array([(y0 + y1) / 2]))[0]) - 0.5
         z1 = z0 + 0.5 + h
         c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        if rotation:
+            cx, cy = (x0+x1)/2, (y0+y1)/2
+            angle = math.radians(rotation[0])
+            co, si = math.cos(angle), math.sin(angle)
+            c = [(cx + co*(x-cx) - si*(y-cy), cy + si*(x-cx) + co*(y-cy)) for x,y in c]
         base = len(verts)
         s = 0.0
         for k in range(4):
@@ -362,7 +391,7 @@ def building_material():
     return m
 
 
-def ground_material():
+def ground_material(mapped=False):
     """Yards of pale dusty earth and paving, patches of lawn, and streets every
     184 m (the superblocks' grid) past the mapped neighbours."""
     m = bpy.data.materials.new("city_ground")
@@ -385,7 +414,7 @@ def ground_material():
 
     r = N.n("ShaderNodeVectorMath", _operation="DISTANCE", **{"0": geo.outputs["Position"]})
     r.inputs[1].default_value = (CENTRE[0], CENTRE[1], 0)
-    beyond = N.math("GREATER_THAN", r.outputs["Value"], 470.0)
+    beyond = N.math("GREATER_THAN", r.outputs["Value"], 1650.0 if mapped else 470.0)
     streets = N.math("MULTIPLY", N.math("MAXIMUM", street(0), street(1)), beyond)
     colour = N.n("ShaderNodeMix", _data_type="RGBA", Factor=streets, A=yard2.outputs[2], B=(0.2, 0.2, 0.21, 1))
     bsdf = N.n("ShaderNodeBsdfPrincipled", **{"Base Color": colour.outputs[2], "Roughness": 1.0})
@@ -503,7 +532,13 @@ def main():
     blocks, trees = layout(keep, rng)
     near = [b for b in blocks if b[6]]
     far = [b for b in blocks if not b[6]]
-    bmat, gmat, tmat = building_material(), ground_material(), tree_material()
+    district_file = os.path.join(ROOT, "data", "osm", "district.json")
+    district = json.load(open(district_file)) if os.path.exists(district_file) else None
+    if district and [district["pin"]["lat"], district["pin"]["lon"]] != cells["site"]["pin"]:
+        district = None
+    if district:
+        near = [(*b[:6], True, b[6]) for b in district["blocks"]]
+    bmat, gmat, tmat = building_material(), ground_material(bool(district)), tree_material()
     near_obj = boxes_mesh("near_blocks", near, bmat)
     far_obj = boxes_mesh("far_blocks", far, bmat)
     trees_obj = trees_mesh("trees", trees, tmat)
@@ -519,9 +554,13 @@ def main():
         if o.data.materials and o.data.materials[0].name.split(".")[0] in ("asphalt", "grass", "footpath", "ground"):
             o.hide_render = True           # the viewer draws those itself
 
-    json.dump({"version": 1, "fields": "[x0, y0, x1, y1, height, wall colour index] building metres",
+    if district:
+        street_mesh(district["roads"])
+    json.dump({"version": 2 if district else 1,
+               "fields": "[x0,y0,x1,y1,height,wall,optional rotation degrees CCW around centre] building metres",
+               "source": district["source"] if district else "generated",
                "walls": ["#%02x%02x%02x" % tuple(round(c * 255) for c in w) for w in WALLS],
-               "blocks": [[round(v, 1) for v in b[:5]] + [b[5]] for b in near]},
+               "blocks": [[round(v, 1) for v in b[:5]] + [b[5]] + list(b[7:]) for b in near]},
               open(os.path.join(OUT, "city.json"), "w"), separators=(",", ":"))
 
     # 1. The ground from straight above: blocks unseen (the viewer draws them), their shadows kept.
@@ -534,10 +573,13 @@ def main():
     cam.location = (CENTRE[0], CENTRE[1], 2000)
     scene.camera = cam
     scene.render.resolution_x = scene.render.resolution_y = GROUND_SIZE // (4 if QUICK else 1)
-    scene.cycles.samples = 16 if QUICK else 96
+    scene.cycles.samples = 16 if QUICK else 48 if district else 96
     scene.render.film_transparent = False
     px = render(scene, os.path.join(OUT, "_ground.exr"))
     save(encode(px, alpha=False), os.path.join(OUT, "ground.webp"), 78, alpha=False)
+
+    if "ground-only" in sys.argv:
+        return
 
     # 2. The panorama: everything inside the cylinder clipped away.
     near_obj.visible_camera = True

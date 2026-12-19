@@ -40,7 +40,7 @@ interface BackdropMeta {
   ground: { centre: [number, number]; half: number };
   radiance_scale: number;
 }
-interface CityFile { walls: string[]; blocks: [number, number, number, number, number, number][] }
+interface CityFile { walls: string[]; blocks: [number, number, number, number, number, number, number?][] }
 
 /** The far city's blocks, each one drawn by its own kind, chosen from its
  *  height and a hash of where it stands, so no two rows of them repeat:
@@ -283,20 +283,23 @@ function texture(name: string, done: () => void) {
 }
 
 /** What stands up off the far blocks' roofs, as boxes [x, y, z0, sx, sy, sz,
- *  wall colour]: a stair and lift room over each entrance of the five- and
+ *  wall colour, rotation in radians]: a stair and lift room over each entrance of the five- and
  *  nine-storey blocks (spaced as the doors cityMaterial draws), a plant room
  *  on each tower. Seen from the usual camera height a roof is a thin strip,
  *  so these are what give the far city its broken skyline. */
 function roofRooms(city: CityFile) {
-  const out: [number, number, number, number, number, number, number][] = [];
-  city.blocks.forEach(([x0, y0, x1, y1, h, wall], i) => {
+  const out: [number, number, number, number, number, number, number, number][] = [];
+  city.blocks.forEach(([x0, y0, x1, y1, h, wall, degrees = 0], i) => {
     const alongX = x1 - x0 > y1 - y0;
     const L = Math.max(x1 - x0, y1 - y0), D = Math.min(x1 - x0, y1 - y0);
     if (D < 7 || h < 8) return;
     const k = (((i + 1) * 2654435761) >>> 0) / 2 ** 32;
     const put = (u: number, along: number, across: number, tall: number) => {
       const [x, y] = alongX ? [x0 + u, (y0 + y1) / 2] : [(x0 + x1) / 2, y0 + u];
-      out.push([x, y, h, alongX ? along : across, alongX ? across : along, tall, wall]);
+      const angle = degrees * Math.PI / 180, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const c = Math.cos(angle), s = Math.sin(angle);
+      out.push([cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c,
+        h, alongX ? along : across, alongX ? across : along, tall, wall, angle]);
     };
     if (h >= 31.5) put(L * (0.5 + (k - 0.5) * 0.2), L * (0.35 + 0.15 * k), D * (0.4 + 0.15 * k), 3.4);
     else {
@@ -340,13 +343,14 @@ function DistantCity() {
   useLayoutEffect(() => {
     if (!data || !parts || !ref.current || !roofs.current) return;
     const m = new Matrix4(), c = new Color();
-    data.city.blocks.forEach(([x0, y0, x1, y1, h, wall], i) => {
-      m.makeScale(x1 - x0, y1 - y0, h + 0.6).setPosition((x0 + x1) / 2, (y0 + y1) / 2, (h - 0.6) / 2);
+    const scale = new Vector3();
+    data.city.blocks.forEach(([x0, y0, x1, y1, h, wall, degrees = 0], i) => {
+      m.makeRotationZ(degrees * Math.PI / 180).scale(scale.set(x1 - x0, y1 - y0, h + 0.6)).setPosition((x0 + x1) / 2, (y0 + y1) / 2, (h - 0.6) / 2);
       ref.current.setMatrixAt(i, m);
       ref.current.setColorAt(i, c.set(data.city.walls[wall]));
     });
-    parts.rooms.forEach(([x, y, z0, sx, sy, sz, wall], i) => {
-      m.makeScale(sx, sy, sz).setPosition(x, y, z0 + sz / 2);
+    parts.rooms.forEach(([x, y, z0, sx, sy, sz, wall, angle], i) => {
+      m.makeRotationZ(angle).scale(scale.set(sx, sy, sz)).setPosition(x, y, z0 + sz / 2);
       roofs.current.setMatrixAt(i, m);
       roofs.current.setColorAt(i, c.set(data.city.walls[wall]).multiplyScalar(0.9));
     });

@@ -14,14 +14,14 @@ const ICON: Record<Module, ReactNode> = {
 /** The catalog's main modes, each with an icon and a label, along the bottom:
  *  the building, the availability grid, inside an apartment and
  *  the location. The open one is pressed (Building when none is). */
-export function ModuleBar({ active, onModule }: { active: Module; onModule: (m: Module) => void }) {
+export function ModuleBar({ active, onModule, can3d }: { can3d: boolean; active: Module; onModule: (m: Module) => void }) {
   const t = useT();
   const label: Record<Module, string> = {
     building: t.modBuilding, grid: t.modGrid, inside: t.modInside, location: t.modLocation,
   };
   return (
     <nav className="panel modules" aria-label={t.modules}>
-      {MODULES.map((m) => (
+      {MODULES.filter((m) => can3d || m !== "inside").map((m) => (
         <button key={m} aria-pressed={active === m} onClick={() => onModule(m)}>
           <svg viewBox="0 0 24 24" aria-hidden="true">{ICON[m]}</svg>
           <span>{label[m]}</span>

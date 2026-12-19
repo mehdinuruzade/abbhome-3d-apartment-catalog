@@ -213,7 +213,7 @@ button.icon { width: 32px; height: 32px; padding: 0; font-size: 20px; line-heigh
 
 .hint {
   position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%); margin: 0;
-  font-size: 12px; color: rgba(255, 255, 255, 0.95); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  font-size: 12px; color: white; background: rgba(18, 30, 45, 0.76); padding: 5px 12px; border-radius: 16px;
   pointer-events: none; white-space: nowrap;
 }
 
@@ -946,7 +946,7 @@ input[type="range"].daylight::-moz-range-thumb {
   .filters { width: auto; }
   .filters.expanded { max-height: calc(100% - 24px); }
   .show-results {
-    display: block; position: sticky; bottom: 0; margin: 4px -14px -14px; padding: 13px; border-radius: 0 0 var(--radius) var(--radius);
+    display: block; flex: none; margin: 0; padding: 13px; border-radius: 0 0 var(--radius) var(--radius);
     font-weight: 700; font-size: 14.5px;
   }
   .chips button { min-height: 38px; }
@@ -1126,3 +1126,30 @@ button:not(:disabled):active { filter: brightness(0.88); }
 
 /* The 3D labels (landmarks, street names, z-index up to 19) pass under the hint. */
 .hint { z-index: 25; }
+
+/* Keep the plan available without obscuring the view from the railing. */
+.mini-plan .plan-toggle { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 4px 8px; font-size: 12px; }
+.mini-plan.collapsed { width: auto; padding: 4px; }
+.mini-plan.collapsed svg { display: none; }
+.balcony-note {
+  position: absolute; right: 16px; bottom: 16px; z-index: 20; padding: 5px 9px;
+  font-size: 11px; background: rgba(18, 30, 45, .78); color: white; border-radius: 8px;
+}
+.balcony-note a { color: inherit; }
+@media (max-width: 719px) {
+  .mini-plan .plan-toggle { min-height: 34px; }
+  .balcony-note { right: auto; left: 12px; top: 120px; bottom: auto; max-width: calc(100% - 190px); }
+}
+.balcony-floor { color: var(--accent); font-weight: 700; }
+@media (min-width: 720px) {
+  .balcony-on .camera-bar, .balcony-on .hint { left: 248px; right: 16px; }
+  .balcony-on .hint { width: fit-content; margin: auto; }
+  .balcony-on .camera-bar { max-width: calc(100% - 280px); }
+}
+@media (min-width: 720px) and (max-width: 1040px) {
+  .balcony-on .topbar { left: 330px; right: 12px; }
+  .balcony-on .breadcrumb li:not(:nth-last-child(-n+2)) { display: none; }
+  .balcony-on .breadcrumb li:nth-last-child(2)::before { content: none; }
+  .balcony-on .modules { display: none; }
+  .balcony-on .camera-bar { bottom: 58px; }
+}

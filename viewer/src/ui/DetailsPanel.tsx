@@ -20,7 +20,7 @@ interface Props {
   /** Another apartment: the next one on the floor, or the same layout on another floor. */
   onSelect: (apt: Apartment) => void;
   /** Go inside: the dollhouse, or straight onto the balcony. */
-  onInside: (mode: "dollhouse" | "balcony") => void;
+  onInside?: (mode: "dollhouse" | "balcony") => void;
   /** The step inside asked for and on its way (the inside is still being built). */
   opening?: InsideMode | null;
   /** Open the apartment's printable brochure. */
@@ -155,13 +155,13 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
         </dl>
 
         <div className="explore">
-          {apt.rooms.length > 0 && (
+          {onInside && apt.rooms.length > 0 && (
             <button className="primary" onClick={() => onInside("dollhouse")} disabled={busy} aria-busy={opening === "dollhouse"}>
               {opening === "dollhouse" ? <i className="spinner" aria-hidden="true" /> : <Icon name="inside" />}
               <span>{opening === "dollhouse" ? `${t.preparing}…` : t.viewInside}</span>
             </button>
           )}
-          {hasBalcony && (
+          {onInside && hasBalcony && (
             <button onClick={() => onInside("balcony")} disabled={busy} aria-busy={opening === "balcony"}>
               {opening === "balcony" ? <i className="spinner" aria-hidden="true" /> : <Icon name="balcony" />}
               <span>{opening === "balcony" ? `${t.preparing}…` : t.viewBalcony}</span>

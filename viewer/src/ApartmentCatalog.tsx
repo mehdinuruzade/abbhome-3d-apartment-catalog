@@ -80,7 +80,7 @@ const readyKey = (id: string, m: InsideMode) => `${id}:${m === "dollhouse" ? "do
 export function ApartmentCatalog(props: ApartmentCatalogProps) {
   useEffect(() => { if (props.lang) setLang(props.lang); }, [props.lang]);
   const brochure = useMemo(() => new URLSearchParams(location.search).get("brochure"), []);
-  return brochure ? <BrochurePage {...props} id={brochure} /> : <CatalogLoader {...props} />;
+  return brochure ? <BrochurePage {...props} id={brochure} /> : <CatalogLoader key={JSON.stringify([props.dataUrl, props.sharedUrl, props.modelUrl])} {...props} />;
 }
 
 function useCatalog(dataUrl: string, apiUrl: string | null) {
@@ -236,7 +236,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
 
   const selected = (selectedId && catalog.apartmentById.get(selectedId)) || null;
   // Inside the selected apartment: `?inside=dollhouse`, `balcony` or a room's index.
-  const inside: InsideMode | null = !selected || !selected.rooms.length || insideParam === null ? null
+  const inside: InsideMode | null = GPU === "none" || !selected || !selected.rooms.length || insideParam === null ? null
     : insideParam === "dollhouse" ? "dollhouse"
       : insideParam === "balcony" ? (balconyOf(selected) >= 0 ? "balcony" : "dollhouse")
         : /^\d+$/.test(insideParam) && +insideParam < selected.rooms.length ? +insideParam : null;
@@ -293,10 +293,10 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const warmGone = prepareInside === null && inside === null;
   useEffect(() => { if (warmGone) setReadyId(null); }, [warmGone]);
   // The tower in focus; a floor view needs one (the selected apartment's, else tower A).
-  const tower = catalog.towerById.has(towerParam ?? "") ? towerParam
-    : floorParam ? selected?.tower ?? catalog.towers[0].id : null;
+  const tower = selected?.tower ?? (catalog.towerById.has(towerParam ?? "") ? towerParam
+    : floorParam ? catalog.towers[0].id : null);
   const level = catalog.floors.find((f) => String(f.floor) === floorParam) ?? null;
-  const floor = tower !== null ? level?.floor ?? null : null;
+  const floor = tower !== null && level ? selected?.floor ?? level.floor : null;
   const sorted = useMemo(() => [...catalog.apartments].sort((a, b) =>
     a.tower.localeCompare(b.tower) || a.floor - b.floor || a.number.localeCompare(b.number)), [catalog]);
   const matching = useMemo(() => sorted.filter((a) => matches(a, filters)), [sorted, filters, sales]);
@@ -483,7 +483,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // ---- the keyboard: Escape steps back; arrows step floors and apartments.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (typing(e) || e.altKey || e.ctrlKey || e.metaKey || comparing || grid) return;
+      if (applying || typing(e) || e.altKey || e.ctrlKey || e.metaKey || comparing || grid) return;
       if (locating) {
         if (e.key === "Escape") setLocating(false);
         return;
@@ -520,7 +520,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [catalog, sorted, selected, floor, tower, back, select, showFloor, focusTower, floorsWithFlats, comparing, grid, locating]);
+  }, [catalog, sorted, selected, floor, tower, back, select, showFloor, focusTower, floorsWithFlats, comparing, grid, locating, applying]);
 
   // ---- counts for the strip and the tooltip
   const counted = useMemo(() => (filtering ? matching : catalog.apartments.filter((a) => a.status === "available")),
@@ -539,7 +539,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   useEffect(() => setStripHover(null), [tower, floor]);
 
   const level3 = selected ? "apartment" : floor !== null ? "floor" : tower !== null ? "tower" : "complex";
-  const hint = inside !== null ? (inside === "dollhouse" ? t.hintDollhouse : t.hintWalk)
+  const hint = inside === "balcony" ? t.hintBalcony : inside !== null ? (inside === "dollhouse" ? t.hintDollhouse : t.hintWalk)
     : level3 === "complex" ? t.hintComplex : level3 === "tower" ? t.hintTower : level3 === "floor" ? t.hintFloor : null;
   const insideLabel = inside === null || !selected ? null : inside === "dollhouse" ? t.inside
     : inside === "balcony" ? t.balconyView : roomName(selected.rooms[inside], t);
@@ -575,10 +575,15 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     select(apt);
     if (toInside && apt.rooms.length) enterInside(apt, "dollhouse");
   };
+  // A balcony floor change selects a real catalog entry, including its
+  // status and URL. Never move to a different layout to fill a missing floor.
+  const balconies = useMemo(() => inside === "balcony" && selected
+    ? sorted.filter((a) => a.tower === selected.tower && a.type === selected.type && balconyOf(a) >= 0)
+    : [], [inside, selected, sorted]);
   const matchingIds = useMemo(() => (filtering ? new Set(matching.map((a) => a.id)) : null), [filtering, matching]);
 
   return (
-    <div className={["catalog", three && "three-on", selected && inside === null && "details-open", inside !== null && "inside-on", locating && "locating"]
+    <div className={["catalog", three && "three-on", selected && inside === null && "details-open", inside !== null && "inside-on", inside === "balcony" && "balcony-on", locating && "locating"]
       .filter(Boolean).join(" ")}>
       {three ? (
         // If the 3D scene fails (a file that did not arrive), try again, then offer the plans instead of a blank page.
@@ -621,27 +626,34 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
         onHoverApartment={setListHover} onSelect={select} selectedId={selected?.id ?? null}
         fold={inside !== null || (!!selected && innerWidth <= 1180)}
       />
-      <FloorPicker
+      {inside !== "balcony" && <FloorPicker
         catalog={catalog} tower={tower} onTower={focusTower} floor={floor} onChange={pickFloor}
         openFloor={selected && selected.tower === tower ? selected.floor : null}
         counted={counted} countText={filtering ? t.matching : t.available} onPreview={previewStrip}
-      />
+      />}
       {three && <CameraBar preset={preset} onPreset={(p) => setViewParam(p)} floorView={floor !== null}
         night={time === "night"} onNight={(on) => setTimeParam(on ? "night" : null)}
         onReset={() => { setViewParam(null); setReset((n) => n + 1); }} onNorth={() => setNorth((n) => n + 1)} needle={needle}>
         {inside !== null && selected ? (
-          <InsideControls apt={selected} mode={inside} onMode={setInside} finish={finish}
+          <InsideControls apt={selected} balconies={balconies}
+            onBalconyChange={(apt) => { select(apt); setInside("balcony"); }}
+            night={time === "night"} toggleNight={() => setTimeParam(time === "night" ? null : "night")}
+            mode={inside} onMode={setInside} onReset={() => setReset((n) => n + 1)} finish={finish}
             onFinish={(f) => setFinishParam(f === "dark" ? "dark" : null)} onLeave={() => setInside(null)} />
         ) : null}
       </CameraBar>}
+      {inside === "balcony" && (
+        <div className="balcony-note">{t.simulatedView} · <a href="https://www.openstreetmap.org/copyright"
+          target="_blank" rel="noreferrer">© OpenStreetMap</a></div>
+      )}
       {inside !== null && selected && (
         <MiniPlan catalog={catalog} apt={selected} mode={inside} finish={finish} onRoom={onInsideRoom} marker={marker} />
       )}
       {selected && inside === null && (
         <DetailsPanel
-          catalog={catalog} apt={selected} inFloorView={floor === selected.floor && tower === selected.tower}
-          onClose={() => setSelectedId(null)} onShowFloor={showFloor} onEnquire={enquire} onSelect={select}
-          onInside={(m) => enterInside(selected, m)} opening={opening?.id === selected.id ? opening.mode : null}
+          catalog={catalog} apt={selected} inFloorView={!three || (floor === selected.floor && tower === selected.tower)}
+          onClose={() => setSelectedId(null)} onShowFloor={three ? showFloor : () => focusTower(selected.tower)} onEnquire={enquire} onSelect={select}
+          onInside={can3d ? (m) => enterInside(selected, m) : undefined} opening={opening?.id === selected.id ? opening.mode : null}
           onBrochure={openBrochure}
         />
       )}
@@ -659,7 +671,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           onOpen={() => { closeTip(); openTarget(hover, "click"); }}
           onOpenFloor={() => { closeTip(); if (hover.floor !== null) showFloor(hover.floor, hover.tower); }} />
       )}
-      <ModuleBar active={activeModule} onModule={onModule} />
+      <ModuleBar can3d={can3d} active={activeModule} onModule={onModule} />
       {locating && <LocationMap catalog={catalog} onClose={leaveLocation} />}
       {grid && (
         <AvailabilityGrid catalog={catalog} matching={matchingIds} selectedId={selected?.id ?? null} forInside={grid === "inside"}
@@ -667,7 +679,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           onOpen={openFromGrid} onClose={() => setGrid(null)} />
       )}
       {three && hint && !TOUCH && !locating && <p className="hint">{hint}</p>}
-      {three && touchHint && (
+      {three && touchHint && inside === null && !locating && !selected && !grid && (
         <div className="panel touch-hint" role="note">
           <p>{t.touchHint}</p>
           <button onClick={dismissTouchHint}>{t.gotIt}</button>

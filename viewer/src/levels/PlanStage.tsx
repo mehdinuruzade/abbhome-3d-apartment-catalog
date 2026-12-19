@@ -4,7 +4,7 @@ import type { Apartment } from "../catalog/types";
 import type { Hover, PointerInfo } from "../viewer/shared";
 import { FloorRender, levelUrl, type LevelsFile } from "./renders";
 
-// The catalog's default stage: the Blender renders in place of the live 3D
+// The catalog's fallback stage: the Blender renders in place of the live 3D
 // scene. Nothing is drawn continuously, so it runs on any device. The complex
 // is the masterplan render (towers, and their floors as bands); a floor is its
 // furnished plan with an outline per apartment. Hover and clicks report the

@@ -23,17 +23,23 @@ export interface LevelsFile {
 export const levelUrl = (file: string) => asset(`levels/${file}`);
 export const masterplanImage = () => levelUrl("masterplan.webp");
 
-let cache: Promise<LevelsFile | null> | null = null;
-const loadLevels = () => (cache ??= fetchRetry(levelUrl("levels.json")).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+let cache: { url: string; request: Promise<LevelsFile | null> } | undefined;
+function loadLevels(url: string) {
+  if (cache?.url !== url) {
+    cache = { url, request: fetchRetry(url).then((r) => r.ok ? r.json() : null).catch(() => null) };
+  }
+  return cache.request;
+}
 
 /** The renders' data: undefined while loading, null when there are none. */
 export function useLevels(): LevelsFile | null | undefined {
+  const url = levelUrl("levels.json");
   const [data, setData] = useState<LevelsFile | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    loadLevels().then((d) => live && setData(d));
+    loadLevels(url).then((d) => live && setData(d));
     return () => { live = false; };
-  }, []);
+  }, [url]);
   return data;
 }
 

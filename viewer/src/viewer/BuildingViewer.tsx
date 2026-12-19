@@ -157,7 +157,7 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
     >
       <color attach="background" args={[props.time === "night" ? "#0b111c" : "#a9c3dc"]} />
       {/* Ambient occlusion and antialiasing; phones and tablets go without (`?fx=0` turns them off). */}
-      <Settle watch={[props.tower, props.floor, props.selected?.id, props.time, props.inside, props.finish, props.hover, props.highlighted, props.salesVersion, slow]} />
+      <Settle watch={[props.tower, props.floor, props.selected?.id, props.time, props.inside, props.finish, props.highlighted, props.salesVersion, slow]} />
       <PerformanceMonitor onDecline={() => setStep((n) => Math.min(n + 1, RESOLUTION.length - 1))} />
       {EFFECTS && !slow && <PostEffects ao={inside === null} />}
       <Snapshot />
@@ -716,14 +716,16 @@ interface View {
   target: Vector3;
   direction: Vector3;
   radius: number;
+  halfWidth?: number; // keep the outer towers in view even on portrait screens
 }
 
 /** The whole complex from above the courtyard, as in the client's aerial view
  *  (from the north-east, B on the left, A at the back, C on the right). */
 const complexView = (catalog: Catalog): View => ({
-  target: toWorld(catalog.centre[0] - 4, catalog.centre[1] - 4, 14),
-  direction: toWorld(0.62, 0.58, 0.9).normalize(),
-  radius: 76,
+  target: toWorld(catalog.centre[0], catalog.centre[1], 17),
+  direction: toWorld(0.62, 0.58, 0.54).normalize(),
+  radius: 63,
+  halfWidth: 69,
 });
 
 /** A tower seen from in front and to one side, as in render 02 (C faces north). */
@@ -847,6 +849,8 @@ function coveredBy(size: { width: number; height: number }, detailsOpen: boolean
     const el = root.querySelector(sel);
     if (!el || getComputedStyle(el).display === "none") continue;
     if (sel === ".details" && !detailsOpen) continue;
+    // On a phone the camera buttons form a thin vertical strip at the edge.
+    if (narrow && sel === ".camera-bar" && el.clientWidth < size.width * 0.2) continue;
     const b = el.getBoundingClientRect();
     if (b.width === 0 || b.height === 0) continue;
     const x0 = b.left - box.left, x1 = b.right - box.left, y0 = b.top - box.top, y1 = b.bottom - box.top;
@@ -879,7 +883,7 @@ function frame(view: View, camera: PerspectiveCamera, size: { width: number; hei
   const freeH = Math.max(0.25, (size.height - c.top - c.bottom) / size.height);
   // A tall phone screen may crop the view's sides a little rather than stand so far back the haze hides it.
   const sideways = size.width < size.height ? 0.72 : 1;
-  const distance = Math.max(view.radius / (tanV * freeH), (sideways * view.radius) / (tanH * freeW));
+  const distance = Math.max(view.radius / (tanV * freeH), (view.halfWidth ?? sideways * view.radius) / (tanH * freeW));
   const metresPerPx = (2 * distance * tanV) / size.height;
   // camera-controls' focal offset is in screen axes (x right, y down): moving the
   // camera right and down puts the target left of and above the covered parts.
@@ -973,7 +977,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
   const { preset, reset, north, autoRotate, needle, onUserMove, marker } = commands;
   const prev = useRef<{
     plateZ: number | null; tower: string | null; selectedId: string | null; focusId: string | null; detailsOpen: boolean;
-    preset: CameraPreset | null; reset: number; inside: string | null;
+    preset: CameraPreset | null; reset: number; inside: string | null; aspect: number;
   } | null>(null);
   const lens: Lens = inside === null ? "outside" : inside === "dollhouse" ? "dollhouse" : "walk";
 
@@ -989,8 +993,13 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     // In floor view, an apartment selected on that floor is shown up close.
     const focus = plateZ !== null && selected?.floor === floor && selected.tower === tower ? selected : null;
     const before = prev.current;
+    // Refit after rotation or a substantial resize. Ignore small changes
+    // from browser chrome so scrolling does not reset an orbit.
+    const aspect = size.width / size.height;
+    const refit = before && Math.abs(aspect / before.aspect - 1) > 0.15;
     const insideKey = inside === null ? null : String(inside);
     prev.current = {
+      aspect: !before || refit ? aspect : before.aspect,
       plateZ, tower, selectedId: selected?.id ?? null, focusId: focus?.id ?? null, detailsOpen, preset, reset, inside: insideKey,
     };
     const home = preset ? presetView(catalog, preset, tower) : tower ? towerView(catalog, tower) : complexView(catalog);
@@ -1005,7 +1014,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
       clearView(apartmentViews(catalog, apt), scene, (v) => frame(v, camera, size, detailsOpen, dom).position);
 
     if (inside !== null && selected) {
-      if (before && insideKey === before.inside && selected.id === before.selectedId && reset === before.reset) return;
+      if (before && !(refit && inside === "dollhouse") && insideKey === before.inside && selected.id === before.selectedId && reset === before.reset) return;
       const smooth = before !== null;
       const room = inside === "balcony" ? balconyOf(selected) : inside;
       if (room === "dollhouse" || room < 0) {
@@ -1013,6 +1022,17 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
         return;
       }
       // At eye height in the room, looking the way roomShot says, a little down.
+      if (inside === "balcony" && before?.inside === "balcony" && before.selectedId &&
+          before.selectedId !== selected.id && before.reset === reset) {
+        const prior = catalog.apartmentById.get(before.selectedId);
+        if (prior && prior.tower === selected.tower && prior.type === selected.type) {
+          // Compare exactly the same direction and zoom at the new eye height.
+          const target = c.getTarget(new Vector3(), true);
+          c.moveTo(target.x, target.y + floorTop(catalog, selected) - floorTop(catalog, prior), target.z, false);
+          return;
+        }
+      }
+      c.zoomTo(1, smooth);
       const { eye, dir } = roomShot(catalog, selected, room);
       const z = floorTop(catalog, selected) + EYE;
       const e = toWorld(eye[0], eye[1], z), t = toWorld(eye[0] + dir[0] * 0.01, eye[1] + dir[1] * 0.01, z - 0.0012);
@@ -1020,7 +1040,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
       c.setLookAt(e.x, e.y, e.z, t.x, t.y, t.z, smooth);
       return;
     }
-    if (before === null) {
+    if (before === null || refit) {
       go(plateZ !== null ? floorOrPlan(plateZ) : selected && !preset ? outside(selected) : home, false);
     } else if ((preset !== null && preset !== before.preset) || reset !== before.reset) {
       // A camera button: its view, whatever is selected. (A preset cleared by

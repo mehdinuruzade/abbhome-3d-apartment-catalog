@@ -36,6 +36,16 @@ export function FilterPanel(props: Props) {
   const { apartments, matching, filters, open, onChange, showStatus, onShowStatus, saved } = props;
   const t = useT();
   const [expanded, setExpanded] = useState(() => matchMedia("(min-width: 720px)").matches);
+  useEffect(() => {
+    const desktop = matchMedia("(min-width: 720px)");
+    const resize = () => setExpanded(desktop.matches && !props.fold);
+    desktop.addEventListener("change", resize);
+    return () => desktop.removeEventListener("change", resize);
+  }, [props.fold]);
+  const chooseApartment = (apt: Apartment) => {
+    if (matchMedia("(max-width: 1180px)").matches) setExpanded(false);
+    props.onSelect(apt);
+  };
   const [tab, setTab] = useState<"find" | "saved">("find");
   const [more, setMore] = useState(() => filters.priceMin !== null || filters.priceMax !== null || filters.status !== null);
   useEffect(() => {
@@ -142,16 +152,18 @@ export function FilterPanel(props: Props) {
                   {t.clearFilters}
                 </button>
               )}
-              <ResultList {...props} list={matching} empty={t.noResults} label={t.results} sortable />
-              <button className="primary show-results" onClick={() => setExpanded(false)}>
-                {t.showOnBuilding(matching.length)}
-              </button>
+              <ResultList {...props} onSelect={chooseApartment} list={matching} empty={t.noResults} label={t.results} sortable />
             </div>
           ) : (
             <div className="filter-body">
-              <ResultList {...props} list={saved} empty={t.savedNone} label={t.compareTitle} />
+              <ResultList {...props} onSelect={chooseApartment} list={saved} empty={t.savedNone} label={t.compareTitle} />
               {saved.length > 0 && <button className="primary" onClick={props.onCompare}>{t.compare}</button>}
             </div>
+          )}
+          {tab === "find" && (
+            <button className="primary show-results" onClick={() => setExpanded(false)}>
+              {t.showOnBuilding(matching.length)}
+            </button>
           )}
         </>
       )}

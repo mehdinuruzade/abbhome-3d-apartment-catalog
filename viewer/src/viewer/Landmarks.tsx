@@ -62,7 +62,7 @@ export function Landmarks({ catalog, visible }: { catalog: Catalog; visible: boo
   useFrame(({ gl }) => { if (visible) readInterface(gl); }, -1);
   if (!data) return null;
   return (
-    <group visible={visible}>
+    <group>
       {placed.map((l) => <LandmarkMarker key={l.label} landmark={l} show={visible} />)}
       {visible && data.streets.flatMap((s) => s.labels.map(([x, y, angle], i) => (
         <StreetName key={`${s.name}-${i}`} name={s.name} x={x} y={y} angle={angle} />
@@ -100,21 +100,23 @@ function LandmarkMarker({ landmark: l, show }: { landmark: Placed; show: boolean
           <meshStandardMaterial color="#e6dfd2" roughness={0.85} />
         </mesh>
       )}
-      {yard && (
-        <>
-          {/* The plot, tinted on the ground with its edge drawn. */}
-          <mesh geometry={yard.fill} position={[0, 0, 0.08]} renderOrder={1}>
-            <meshBasicMaterial color={colour} transparent opacity={0.16} depthWrite={false} side={DoubleSide} toneMapped={false} />
-          </mesh>
-          <Line points={yard.ring} color={colour} lineWidth={2} dashed dashSize={2} gapSize={1.2} />
-        </>
-      )}
-      <Line points={ring} color={colour} lineWidth={3} />
-      <Line points={[[x, y, l.roof], [x, y, l.roof + POLE]]} color={colour} lineWidth={2} />
-      <mesh position={[x, y, l.roof + 0.4]}>
-        <sphereGeometry args={[0.7, 16, 12]} />
-        <meshBasicMaterial color={colour} toneMapped={false} />
-      </mesh>
+      <group visible={show}>
+        {yard && (
+          <>
+            {/* The plot, tinted on the ground with its edge drawn. */}
+            <mesh geometry={yard.fill} position={[0, 0, 0.08]} renderOrder={1}>
+              <meshBasicMaterial color={colour} transparent opacity={0.16} depthWrite={false} side={DoubleSide} toneMapped={false} />
+            </mesh>
+            <Line points={yard.ring} color={colour} lineWidth={2} dashed dashSize={2} gapSize={1.2} />
+          </>
+        )}
+        <Line points={ring} color={colour} lineWidth={3} />
+        <Line points={[[x, y, l.roof], [x, y, l.roof + POLE]]} color={colour} lineWidth={2} />
+        <mesh position={[x, y, l.roof + 0.4]}>
+          <sphereGeometry args={[0.7, 16, 12]} />
+          <meshBasicMaterial color={colour} toneMapped={false} />
+        </mesh>
+      </group>
       {show && (
         <Html position={[x, y, l.roof + POLE]} zIndexRange={[18, 0]} style={{ pointerEvents: "none" }}>
           <div ref={card} className="landmark-label" style={{ "--lm": colour } as CSSProperties}>
@@ -168,7 +170,10 @@ function onScreen(camera: Camera, anchor: Vector3): [number, number] | null {
   if (projected.z > 1) return null;                  // behind the camera
   return [CANVAS.left + ((projected.x + 1) / 2) * CANVAS.width, CANVAS.top + ((1 - projected.y) / 2) * CANVAS.height];
 }
-const overInterface = (l: number, t: number, r: number, b: number) =>
+// Hide the entire label at the canvas edge, including in embedded views.
+const labelBlocked = (l: number, t: number, r: number, b: number) =>
+  l < CANVAS.left + PAD || t < CANVAS.top + PAD ||
+  r > CANVAS.left + CANVAS.width - PAD || b > CANVAS.top + CANVAS.height - PAD ||
   UI.some(([ul, ut, ur, ub]) => l < ur && r > ul && t < ub && b > ut);
 
 /** The element's size, measured once (and again when its text changes with the language). */
@@ -189,7 +194,7 @@ function useTowerOcclusion(ref: RefObject<HTMLElement>, anchor: Vector3, key: un
     if (!ref.current) return;
     const at = onScreen(camera, anchor);
     const [w, h] = at ? size() : [0, 0];          // measured only when on screen (hidden ones measure 0)
-    const covered = !!at && overInterface(at[0] - w / 2, at[1] - h - 6, at[0] + w / 2, at[1] - 6);
+    const covered = !at || labelBlocked(at[0] - w / 2, at[1] - h - 6, at[0] + w / 2, at[1] - 6);
     ref.current.style.opacity = covered || behindTower(camera, anchor) ? "0" : "1";
   });
 }
@@ -221,7 +226,7 @@ function StreetName({ name, x, y, angle }: { name: string; x: number; y: number;
     const at = onScreen(camera, anchor);
     const [w, h] = at ? measure() : [0, 0];       // measured only when on screen (hidden ones measure 0)
     const a = (deg * Math.PI) / 180, bw = Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a)), bh = Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a));
-    const covered = !!at && overInterface(at[0] - bw / 2, at[1] - bh / 2, at[0] + bw / 2, at[1] + bh / 2);
+    const covered = !at || labelBlocked(at[0] - bw / 2, at[1] - bh / 2, at[0] + bw / 2, at[1] + bh / 2);
     ref.current.style.opacity = covered || behindTower(camera, anchor) ? "0" : "1";
   });
   return (

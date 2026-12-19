@@ -31,7 +31,7 @@ function towards(site: Site, bearing: number, elevation: number, out = new Vecto
 // Sunlight by the sun's height: dim and warm near the horizon, full and pale
 // from 30° up.
 const LOW_SUN = new Color("#ffad66"), HIGH_SUN = new Color("#fff0da");
-// Only a faint tint of air over the far city: nothing near is hazed.
+// Keep the towers clear and soften the distant city behind them.
 const DAY_FOG = new Color("#cad7e2"), DUSK_FOG = new Color("#e2b79c");
 
 /** `study`: the sun stands where the sun study puts it (SUN_STUDY) instead of
@@ -50,7 +50,7 @@ export function Atmosphere({ site, time, lowPower, study = false }:
   }, []);
   const gl = useThree((s) => s.gl);
   useEffect(() => {
-    gl.toneMappingExposure = night ? 1.35 : 1.0;
+    gl.toneMappingExposure = night ? 1.35 : 1.09;
   }, [gl, night]);
   const sunRef = useRef<DirectionalLight>(null!);
   const skyRef = useRef<HemisphereLight>(null!);
@@ -65,7 +65,7 @@ export function Atmosphere({ site, time, lowPower, study = false }:
         sun.copy(usual);
         l.intensity = 3.4;
         l.color.copy(HIGH_SUN);
-        h.intensity = 0.2;
+        h.intensity = 0.48;
       }
       return;
     }
@@ -76,13 +76,13 @@ export function Atmosphere({ site, time, lowPower, study = false }:
     fog?.color.copy(DAY_FOG).lerp(DUSK_FOG, 0.75 * (1 - MathUtils.smoothstep(e, 0, 18)));
     l.intensity = 0.15 + 3.25 * up;
     l.color.copy(LOW_SUN).lerp(HIGH_SUN, MathUtils.smoothstep(e, 2, 30));
-    h.intensity = 0.08 + 0.12 * up;
+    h.intensity = 0.08 + 0.40 * up;
   });
 
   return (
     <>
-      <fog key={`fog-${time}`} attach="fog" args={night ? ["#0b111c", 260, 1500] : ["#cad7e2", 900, 6000]} />
-      <hemisphereLight ref={skyRef} args={night ? ["#33435f", "#14120f", 0.25] : ["#d4e2f0", "#7a7462", 0.2]} />
+      <fog key={`fog-${time}`} attach="fog" args={night ? ["#0b111c", 260, 1500] : ["#cad7e2", 310, 2550]} />
+      <hemisphereLight ref={skyRef} args={night ? ["#33435f", "#14120f", 0.25] : ["#d4e2f0", "#7a7462", 0.48]} />
       <primitive object={target} />
       {/* No shadow map: the day's shadows are baked (baked.ts), the moon casts none. */}
       <directionalLight ref={sunRef} position={light.clone().multiplyScalar(240).add(CENTRE)} target={target}
