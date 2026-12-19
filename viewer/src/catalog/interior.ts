@@ -32,7 +32,7 @@ export type ItemKind =
  *  pieces use the same frame. */
 export interface Item { kind: ItemKind; at: Point; w: number; d: number; facing: Facade }
 
-export interface Interior { walls: Wall[]; doors: Door[]; items: Item[] }
+export interface Interior { walls: Wall[]; doors: Door[]; items: (Item & { glassBack: boolean })[] }
 
 const EPS = 0.02;
 const NORMAL: Record<Facade, Point> = { S: [0, -1], N: [0, 1], W: [-1, 0], E: [1, 0] };
@@ -149,6 +149,59 @@ export function interiorOf(catalog: Catalog, apt: Apartment): Interior {
   const result = apt.rooms.length ? furnish(apt, roomPieces(apt, others)) : { walls: [], doors: [], items: [] };
   cache.set(apt, result);
   return result;
+}
+
+export const WALL_THICKNESS: Record<WallKind, number> = { outer: 0.22, inner: 0.1, window: 0.22, glazing: 0.12, railing: 0.06 };
+const FREE = new Set<Item["kind"]>(["rug", "coffee_table", "chair", "armchair", "dining", "bistro"]);
+
+// ------------------------------------------------------------------ fit --
+
+/** The item moved off the walls it was set into: the layout puts backs on the
+ *  walls' centre lines, so pieces would sink half a wall deep. The back moves
+ *  forward to the wall's face; sides cut by a wall shrink (wide pieces) or
+ *  move clear (narrow ones). */
+function fitted(item: Item, walls: Wall[]): Item & { glassBack: boolean } {
+  const [fx, fy] = NORMAL[item.facing];
+  const toLocal = (x: number, y: number): [number, number] => {
+    const [dx, dy] = [x - item.at[0], y - item.at[1]];
+    return [dx * fy - dy * fx, dx * fx + dy * fy];
+  };
+  let u0 = -item.w / 2, u1 = item.w / 2, v0 = 0, v1 = item.d;
+  let back = 0, front = 0, left = 0, right = 0;
+  let glassBack = false;
+  for (const w of walls) {
+    if (w.kind === "railing") continue;
+    const t = WALL_THICKNESS[w.kind] / 2 + 0.004;
+    const horizontal = Math.abs(w.a[1] - w.b[1]) < 1e-3;
+    const [x0, y0, x1, y1] = horizontal
+      ? [Math.min(w.a[0], w.b[0]) - (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[1] - t, Math.max(w.a[0], w.b[0]) + (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[1] + t]
+      : [w.a[0] - t, Math.min(w.a[1], w.b[1]) - (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[0] + t, Math.max(w.a[1], w.b[1]) + (w.kind === "outer" || w.kind === "inner" ? t : 0)];
+    const [pa, pb] = [toLocal(x0, y0), toLocal(x1, y1)];
+    const [a0, a1] = [Math.min(pa[0], pb[0]), Math.max(pa[0], pb[0])];
+    const [b0, b1] = [Math.min(pa[1], pb[1]), Math.max(pa[1], pb[1])];
+    if (a1 <= u0 + 1e-3 || a0 >= u1 - 1e-3 || b1 <= v0 + 1e-3 || b0 >= v1 - 1e-3) continue;
+    const alongU = a1 - a0 > b1 - b0;
+    if (alongU) {
+      if ((b0 + b1) / 2 < item.d / 2) {
+        back = Math.max(back, b1 - v0);
+        if (w.kind === "glazing" || w.kind === "window") glassBack = true;
+      }
+      else front = Math.max(front, v1 - b0);
+    } else if ((a0 + a1) / 2 < 0) left = Math.max(left, a1 - u0);
+    else right = Math.max(right, u1 - a0);
+  }
+  v0 += back;
+  v1 += back;
+  if (front > 0) v1 = Math.max(v0 + 0.2, Math.min(v1, item.d - front));
+  if (item.w < 0.9 && (left > 0) !== (right > 0)) {
+    const shift = left > 0 ? left : -right;
+    u0 += shift;
+    u1 += shift;
+  } else {
+    u0 += left;
+    u1 -= right;
+  }
+  return { ...item, at: itemPoint(item, (u0 + u1) / 2, v0), w: u1 - u0, d: v1 - v0, glassBack };
 }
 
 function furnish(apt: Apartment, pieces: Piece[]): Interior {
@@ -279,7 +332,8 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
       .map(([a, b]): Wall => ({ kind: w.kind, a: horizontal ? [a, at] : [at, a], b: horizontal ? [b, at] : [at, b] }));
   });
 
-  const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked).all();
+  const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked).all()
+    .map((it) => FREE.has(it.kind) ? { ...it, glassBack: false } : fitted(it, cutWalls));
   return { walls: cutWalls, doors: doors.map(({ a, b, hinge, swing, width }) => ({ a, b, hinge, swing, width })), items };
 }
 

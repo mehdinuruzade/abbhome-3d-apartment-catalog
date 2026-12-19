@@ -71,9 +71,6 @@ const Brochure = lazy(importRetry(() => import("./ui/Brochure")));
 const loadScene = importRetry(() => import("./viewer/BuildingViewer"));
 const BuildingViewer = lazy(() => loadScene().then((m) => ({ default: m.BuildingViewer })));
 
-/** Which build of an apartment's inside is ready: standing in a room, or the dollhouse. */
-const readyKey = (id: string, m: InsideMode) => `${id}:${m === "dollhouse" ? "doll" : "walk"}`;
-
 /** The interactive catalog: drop this into a page that gives it a size. A
  *  loading screen covers it until the model is in the scene. With
  *  `?brochure=<id>` in the address it shows that apartment's printable page. */
@@ -259,22 +256,21 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // while the apartment's panel is open, then shown at once. A step in before
   // it is ready waits for it, the button showing so, and further taps do nothing.
   const [prepareId, setPrepareId] = useState<string | null>(null);
-  // What is built and ready: "<apartment id>:walk" (standing in a room) or ":doll" (the dollhouse).
+  // One prepared apartment serves the floor preview, dollhouse and every room.
   const [readyId, setReadyId] = useState<string | null>(null);
   const [opening, setOpening] = useState<{ id: string; mode: InsideMode } | null>(null);
   useEffect(() => {
     if (!selected || !selected.rooms.length || GPU === "none") return;
-    if (inside !== null) { setPrepareId(selected.id); return; }       // kept ready to step back in
+    if (inside !== null) { setPrepareId(selected.id); setReadyId(selected.id); return; }       // kept ready to step back in
     const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (conn?.saveData) return;
     // Once the camera has settled on the apartment and the visitor is reading.
-    const id = setTimeout(() => setPrepareId(selected.id), 1200);
+    const id = setTimeout(() => setPrepareId(selected.id), 850);
     return () => clearTimeout(id);
   }, [selected?.id, inside !== null]);
-  const onInsideReady = useCallback((id: string, walk: boolean) => setReadyId(`${id}:${walk ? "walk" : "doll"}`), []);
   const enterInside = useCallback((apt: Apartment, m: InsideMode) => {
     // Nothing is built ahead without a graphics card: step straight in, as before.
-    if (insideRef.current !== null || GPU === "none" || readyId === readyKey(apt.id, m)) {
+    if (insideRef.current !== null || GPU === "none" || readyId === apt.id) {
       setOpening(null);                          // any step still waiting gives way to this one
       setInside(m);
     } else setOpening((o) => o ?? { id: apt.id, mode: m });
@@ -283,7 +279,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     if (!opening) return;
     if (selected?.id !== opening.id) { setOpening(null); return; }
     const go = () => { setOpening(null); setInside(opening.mode); };
-    if (readyId === readyKey(opening.id, opening.mode)) { go(); return; }
+    if (readyId === opening.id) { go(); return; }
     const id = setTimeout(go, 12000);            // never stuck: past this, step in as before
     return () => clearTimeout(id);
   }, [opening, readyId, selected?.id, setInside]);
@@ -607,7 +603,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
           sunStudy={null} onTower={focusTower} camera={camera}
           inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
-          prepareInside={prepareInside} onInsideReady={onInsideReady}
+          prepareInside={prepareInside} previewReady={readyId === selected?.id} onInsideReady={setReadyId}
           poster={levels && inside === null ? masterplanImage() : null}
         />
         </Boundary>

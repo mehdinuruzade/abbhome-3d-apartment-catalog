@@ -16,11 +16,17 @@ export function InsideControls({ apt, balconies, onBalconyChange, night, toggleN
   return (
     <>
       <button aria-pressed={mode === "dollhouse"} onClick={() => onMode("dollhouse")}>{t.dollhouse}</button>
-      <select aria-label={t.standIn} value={typeof mode === "number" ? mode : ""}
-        onChange={(e) => e.target.value !== "" && onMode(+e.target.value)}>
-        <option value="" disabled>{t.standIn}…</option>
-        {apt.rooms.map((r, i) => r.kind !== "balcony" && <option key={i} value={i}>{roomName(r, t)}</option>)}
-      </select>
+      <label className="choose-room">
+        <span aria-hidden="true">{typeof mode === "number" ? `${apt.rooms[mode].area_m2.toFixed(1)} m²` : t.roomsLegend}</span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+        <select aria-label={t.standIn} value={typeof mode === "number" ? mode : ""}
+          onChange={(e) => e.target.value !== "" && onMode(+e.target.value)}>
+          <option value="" disabled>{t.standIn}…</option>
+          {apt.rooms.map((r, i) => r.kind !== "balcony" && (
+            <option key={i} value={i}>{roomName(r, t)} · {r.area_m2.toFixed(1)} m²</option>
+          ))}
+        </select>
+      </label>
       {mode === "balcony" ? (
         <select className="balcony-floor" aria-label={t.floorLegend} value={apt.id}
           onChange={(e) => {
@@ -58,7 +64,7 @@ export function MiniPlan({ catalog, apt, mode, finish, onRoom, marker }: {
   marker: RefObject<SVGGElement>;
 }) {
   const t = useT();
-  const [collapsed, setCollapsed] = useState(() => matchMedia("(max-width: 719px)").matches);
+  const [collapsed, setCollapsed] = useState(() => matchMedia("(max-width: 920px), (max-height: 500px)").matches);
   const rects = cellsOf(catalog, apt).map((c) => c.rect);
   const x0 = Math.min(...rects.map((r) => r[0])) - 0.4, x1 = Math.max(...rects.map((r) => r[2])) + 0.4;
   const y0 = Math.min(...rects.map((r) => r[1])) - 0.4, y1 = Math.max(...rects.map((r) => r[3])) + 0.4;

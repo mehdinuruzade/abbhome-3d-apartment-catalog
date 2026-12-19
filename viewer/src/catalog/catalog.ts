@@ -169,14 +169,14 @@ export const STATUS: Record<Status, { label: string; color: string }> = {
 };
 
 /** Floor finish colours per room kind, used in the floor view and the apartment
- *  plan: oak in the living room and hall, a paler oak in bedrooms, stone tiles in
- *  the kitchen, ceramic in bathrooms, decking on balconies. */
+ *  plan: oak in the living room and kitchen, a paler oak in bedrooms, stone tiles in
+ *  the hall, ceramic in bathrooms, decking on balconies. */
 export const ROOM_FILL: Record<RoomKind, string> = {
   living: "#e8cfa6",
   bedroom: "#eedcbd",
-  kitchen: "#e4e0d8",
+  kitchen: "#e8cfa6",
   bathroom: "#d3e4e8",
-  hall: "#dcc39c",
+  hall: "#e4e0d8",
   balcony: "#cdbda3",
 };
 

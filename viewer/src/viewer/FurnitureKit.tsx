@@ -24,8 +24,8 @@ export const KIT_URL = () => shared("furniture.glb");
 
 interface Part { geometry: BufferGeometry; material: MeshStandardMaterial; local: Matrix4 }
 
-export function FurnitureKit({ placements, envIntensity, own, env, night }: {
-  placements: KitPlacement[]; envIntensity: number; own: Record<IMat, MeshStandardMaterial>; env: Texture; night: boolean;
+export function FurnitureKit({ placements, walk, envIntensity, own, env, night }: {
+  placements: KitPlacement[]; walk: boolean; envIntensity: number; own: Record<IMat, MeshStandardMaterial>; env: Texture; night: boolean;
 }) {
   // Draco-compressed meshes (decoder from web/draco/, see gltf.ts), WebP textures.
   const gltf = useGLTF(KIT_URL());
@@ -42,7 +42,7 @@ export function FurnitureKit({ placements, envIntensity, own, env, night }: {
         let material = REPLACE[src.name] ? own[REPLACE[src.name]] : materials.get(src.uuid);
         if (!material) {
           const g = GRADE[src.name];
-          material = roomLit(src.clone(), `kit-${src.name}`, g ? gradeChunk(g[0], g[1]) : undefined);
+          material = roomLit(src.clone(), g ? gradeChunk(g[0], g[1]) : undefined);
           if (g?.[2]) material.color.set(g[2]);
           material.envMap = env;
           materials.set(src.uuid, material);
@@ -77,13 +77,13 @@ export function FurnitureKit({ placements, envIntensity, own, env, night }: {
   return (
     <>
       {byId.flatMap(([id, matrices]) => (parts.out.get(id) ?? []).map((part, k) => (
-        <KitInstances key={`${id}-${k}-${matrices.length}`} part={part} matrices={matrices} />
+        <KitInstances key={`${id}-${k}-${matrices.length}`} part={part} matrices={matrices} visible={walk || id !== "modern_ceiling_lamp_01"} />
       )))}
     </>
   );
 }
 
-function KitInstances({ part, matrices }: { part: Part; matrices: Matrix4[] }) {
+function KitInstances({ part, matrices, visible }: { part: Part; matrices: Matrix4[]; visible: boolean }) {
   const ref = useRef<InstancedMesh>(null!);
   useLayoutEffect(() => {
     const m = new Matrix4();
@@ -94,6 +94,6 @@ function KitInstances({ part, matrices }: { part: Part; matrices: Matrix4[] }) {
   const transparent = part.material.transparent || part.material.name.includes("glass");
   return (
     <instancedMesh ref={ref} args={[part.geometry, part.material, matrices.length]} castShadow={!transparent} receiveShadow
-      frustumCulled={false} />
+      visible={visible} />
   );
 }

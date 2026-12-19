@@ -164,9 +164,9 @@ button.icon { width: 32px; height: 32px; padding: 0; font-size: 20px; line-heigh
 .plan-ink, .plan-ink :is(line, path, rect, circle, ellipse) { vector-effect: non-scaling-stroke; }
 .pf { fill: #fdfdfc; }
 .pf-wood { fill: #d9bf99; }
-.pf-soft { fill: #cdd2d8; }
-.pf-soft2 { fill: #aab2bb; }
-.pf-blanket { fill: #c6d5e3; }
+.pf-soft { fill: #ded2bb; }
+.pf-soft2 { fill: #b4a48d; }
+.pf-blanket { fill: #788373; }
 .pf-rug { fill: rgba(190, 165, 132, 0.45); stroke: none; }
 .pf-line { fill: none; }
 .pf-dark { fill: #3a3f46; stroke: none; }
@@ -1088,7 +1088,13 @@ button.ghost.small svg { width: 15px; height: 15px; }
 .room-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .room-list li { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: center; padding: 6px 2px; font-size: 13px; }
 .room-list li + li { border-top: 1px solid var(--panel-border); }
-.room-list i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, 0.15); }
+.room-list i:not(.spinner) { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, 0.15); }
+.room-list li:has(.visit-room) { display: block; padding: 0; }
+.visit-room {
+  width: 100%; min-height: 44px; text-align: left; background: none; display: grid;
+  grid-template-columns: 12px 1fr auto 14px; gap: 9px; align-items: center; padding: 6px 2px; font-size: 13px;
+}
+.visit-room > span:last-child { color: var(--accent); font-size: 22px; }
 .room-list .muted { font-size: 12px; }
 .room-list strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .same-layout button { width: 38px; padding: 6px 0 4px; border-radius: 10px; }
@@ -1271,4 +1277,44 @@ button:not(:disabled):active { filter: brightness(0.88); }
   .availability { padding: 8px; gap: 6px; }
   .availability .tower-tabs button, .availability .room-chips button { padding: 5px 7px; font-size: 12px; }
   .availability-title p { display: none; }
+}
+
+.choose-room {
+  display: flex; align-items: center; justify-content: center; gap: 4px; position: relative; background: var(--control);
+  min-width: 0; min-height: 40px; padding: 0 10px; border-radius: 22px; font-size: 13px; font-weight: 600;
+}
+.choose-room svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 2; fill: none; }
+.choose-room:focus-within { outline: 2px solid var(--accent); }
+.choose-room select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.breadcrumb .crumb.current { display: inline-flex; align-items: center; }
+@media (max-width: 719px) {
+  .choose-room { border-radius: 12px; padding: 0 2px; font-size: 12px; gap: 2px; }
+  .inside-on .camera-bar .choose-room select { font-size: 16px; }
+  .inside-on .camera-bar { grid-template-columns: 40px 1fr 1.15fr 1.28fr; }
+  .inside-on .door-marker { padding: 9px 12px; }
+}
+@media (min-width: 720px) and (max-width: 1080px) and (min-height: 501px) {
+  .inside-on .floors, .inside-on .modules { display: none; }
+  .inside-on .camera-bar { left: 248px; right: 12px; bottom: 16px; max-width: calc(100% - 276px); }
+  .inside-on .topbar { right: 12px; }
+  .inside-on .camera-bar button { padding-inline: 8px; }
+}
+@media (min-width: 720px) and (max-width: 920px) and (min-height: 501px) {
+  .inside-on .camera-bar { left: 90px; max-width: calc(100% - 114px); }
+  .inside-on .mini-plan:not(.collapsed) { bottom: 80px; }
+  .inside-on .breadcrumb .back span { display: none; }
+}
+/* Keep the room and unit visible in the space between the side panels. */
+@media (min-width: 720px) and (max-width: 1250px) {
+  .inside-on .breadcrumb li:not(:nth-last-child(-n+2)) { display: none; }
+  .inside-on .breadcrumb li:nth-last-child(2)::before { content: none; }
+}
+button.room-go { width: max-content; box-shadow: 0 1px 5px #30221426; }
+button.room-go small { white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes plan-in { from { opacity: 0; translate: 0 5px; } }
+  @keyframes details-in { from { opacity: 0; translate: 0 16px; } }
+  .details { animation: details-in 240ms ease-out; }
+  .apt-label, .room-label { animation: plan-in 170ms 290ms ease-out backwards; }
+  .door-marker { animation: plan-in 170ms ease-out; }
 }

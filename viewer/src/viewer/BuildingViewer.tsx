@@ -22,7 +22,7 @@ import { Rooftops } from "./Rooftops";
 import { Surroundings } from "./Surroundings";
 import { landmarkClearings, Landmarks } from "./Landmarks";
 import { FINISH_CODE, FloorInteriors, floorTileMaterial, WALL_H, type Finish } from "./Interiors";
-import { aptBounds, ApartmentInside, balconyOf, EYE, floorTop, roomShot, type InsideMode } from "./Inside";
+import { aptBounds, ApartmentInside, balconyOf, EYE, FLOOR_OFFSET, ROOM_H, floorTop, roomShot, type InsideMode } from "./Inside";
 import { insidePolygon, outlineRects, placeBoxes, prismEdges, shellGeometry, type Box, type Pt, type Rect } from "./geometry";
 import { roomName, useT } from "../i18n";
 import {
@@ -68,10 +68,10 @@ export interface BuildingViewerProps {
   onInsideRoom: (room: number) => void;
   /** Build the selected apartment's inside in this mode without showing it yet
    *  (its pictures and shaders go to the graphics card a little at a time), then
-   *  `onInsideReady` with its id and whether it was built for standing in a
-   *  room (`walk`) or for the dollhouse; showing it later costs no freeze. */
+   *  call `onInsideReady` with its id so we can reuse it across views. */
   prepareInside?: InsideMode | null;
-  onInsideReady?: (aptId: string, walk: boolean) => void;
+  previewReady?: boolean;
+  onInsideReady?: (aptId: string) => void;
   /** Goes up when live statuses or prices change (they change on the apartments in place). */
   salesVersion?: number;
   /** The model is loaded and in the scene. */
@@ -88,9 +88,7 @@ const SITE_MATERIALS = new Set([
   "foliage_dark", "context", "context_roof", "context_windows",
 ]);
 
-// Floor view cuts the building this far above the floor and lays the floor's
-// plan flat on the cut, so leftover walls never poke through it.
-const CUT_HEIGHT = 1.2;
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const PLATE = 0.12;
 
 // Drawing pixels per CSS pixel, by step (see `step` below). Phones and weak
@@ -111,7 +109,9 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
   const inside = props.inside !== null && selected ? props.inside : null;
   const walking = inside !== null && inside !== "dollhouse";
   const level = inside !== null || floor === null || tower === null ? null : catalog.floors.find((f) => f.floor === floor) ?? null;
-  const plateZ = level ? level.z[0] + CUT_HEIGHT : null;
+  // Use the same finished floor elevation as the room camera and dollhouse.
+  const plateZ = level ? level.z[0] + FLOOR_OFFSET - PLATE : null;
+  const preview = plateZ !== null && props.prepareInside === "dollhouse" && !!props.previewReady;
   // The dollhouse cuts the tower away at the apartment's floor; standing in it, the
   // tower stays whole round you but loses its solid core block.
   const clipAt = inside === "dollhouse" ? floorTop(catalog, selected!) - 0.02 : plateZ;
@@ -134,7 +134,7 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
   const clearings = useMemo(() => landmarkClearings(catalog.landmarks), [catalog]);
   const selectedId = selected?.id ?? null;
   const onInsideReady = props.onInsideReady;
-  const readyInside = useCallback((walk: boolean) => { if (selectedId) onInsideReady?.(selectedId, walk); }, [selectedId, onInsideReady]);
+  const readyInside = useCallback(() => { if (selectedId) onInsideReady?.(selectedId); }, [selectedId, onInsideReady]);
   // The meshes Building cuts open while inside: the apartment's tower, the site's surfaces apart.
   const cutTower = selected?.tower ?? null;
   const cutWhileInside = useCallback((m: Mesh) => towerOf(m) === cutTower && !SITE_MATERIALS.has((m.material as Material).name),
@@ -179,7 +179,7 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
         {/* Roof plant, but not on a tower cut open (floor view, dollhouse). */}
         <Rooftops catalog={catalog} skip={clipAt !== null ? clipTower : null} />
         <NightGlow catalog={catalog} visible={props.time === "night"} />
-        <SiteDressing landmarks={catalog.landmarks} dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"} />
+        <SiteDressing closeUp={inside !== null || plateZ !== null} landmarks={catalog.landmarks} dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"} />
         <Surroundings dressing={catalog.dressing} castShadows={!LOW_POWER} night={props.time === "night"}
           clearings={clearings} />
         {/* No landmark or street labels in any view from inside the apartment, the balcony included. */}
@@ -188,14 +188,14 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
         {props.sunStudy && <SunPath catalog={catalog} day={props.sunStudy.day} />}
         {props.sunStudy?.highlight && plateZ === null && inside === null && <FacadeSun catalog={catalog} />}
         {/* The inside: shown, or built hidden ahead of the step in (the same element then shows it). */}
-        {selected && (inside !== null || props.prepareInside) && (
+        {selected && (inside !== null || props.prepareInside != null) && (
           <ApartmentInside key={selected.id} catalog={catalog} apt={selected} mode={inside ?? props.prepareInside!}
             finish={props.finish} night={props.time === "night"} onRoom={props.onInsideRoom}
-            hidden={inside === null} onReady={readyInside} cut={cutWhileInside} />
+            hidden={inside === null && !preview} preview={preview} onReady={readyInside} cut={cutWhileInside} />
         )}
         {inside === null && (plateZ === null
           ? <FacadeLayer {...props} />
-          : <FloorLayer key={`${tower}-${floor}`} {...props} tower={tower!} plateZ={plateZ} />)}
+          : <FloorLayer key={`${tower}-${floor}`} {...props} tower={tower!} plateZ={plateZ} preview={preview} />)}
       </group>
     </Canvas>
   );
@@ -356,8 +356,31 @@ function Building({ url, towers, clipAt, clipTower, night, hollow, onReady }: {
       new Plane(new Vector3(0, 0, 1), y0), new Plane(new Vector3(0, 0, -1), -y1),
     ];
   }, [hollow]);
+  // Lower the existing cut plane during the camera move. Retarget the
+  // current cut on rapid floor changes, without starting a second tween.
+  const previous = useRef<{ tower: string | null; cut: number | null; walking: boolean }>();
+  const reveal = useRef<{ from: number; to: number; start: number } | null>(null);
   useLayoutEffect(() => {
-    plane.constant = clipAt ?? 0;          // keeps everything below y = clipAt
+    const prior = previous.current;
+    previous.current = { tower: clipTower, cut: clipAt, walking: !!hollow };
+    reveal.current = null;
+    if (clipAt !== null && prior && !prior.walking && !reduceMotion() &&
+        (prior.tower !== clipTower || prior.cut === null || Math.abs(prior.cut - clipAt) > 1)) {
+      const from = prior.tower === clipTower && prior.cut !== null ? plane.constant : 54;
+      plane.constant = Math.max(clipAt + 2.8, from);
+      reveal.current = { from: plane.constant, to: clipAt, start: performance.now() };
+    } else plane.constant = clipAt ?? 0;
+  }, [clipAt, clipTower, plane, hollow]);
+  useFrame(({ invalidate }) => {
+    const move = reveal.current;
+    if (!move) return;
+    const t = MathUtils.smoothstep(performance.now() - move.start, 0, 480);
+    plane.constant = MathUtils.lerp(move.from, move.to, t);
+    if (t < 1) invalidate();
+    else reveal.current = null;
+  });
+
+  useLayoutEffect(() => {
     scene.traverse((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
@@ -556,12 +579,14 @@ interface Tile {
  *  Rooms get labels when the plan is big enough on screen to read them, and
  *  always for the selected and hovered apartment. An invisible layer of cells
  *  under the plan does the picking, as on the facade. */
-function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number }) {
+function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number; preview: boolean }) {
   const { catalog, tower, floor, plateZ, hover, selected, highlighted } = props;
   const hovered = hover?.apt ?? null;
   const cells = useMemo(() => catalog.cells.filter((c) => c.floor === floor && c.tower === tower), [catalog, tower, floor]);
   const apartments = useMemo(
     () => catalog.apartments.filter((a) => a.floor === floor && a.tower === tower), [catalog, tower, floor]);
+  const previewId = props.preview ? selected?.id : undefined;
+  const overview = useMemo(() => previewId ? apartments.filter((a) => a.id !== previewId) : apartments, [apartments, previewId]);
   const targets = useMemo(() => cells.map((c): Hover | null => {
     const apt = catalog.apartmentByCell.get(c.id);
     return apt ? { tower, floor: c.floor, apt } : null;
@@ -579,14 +604,14 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
 
   const tiles = useMemo(() => {
     const planned = new Set(apartments.filter((a) => a.rooms.length > 0).flatMap((a) => a.cells));
-    const list: Tile[] = apartments.flatMap((apt) =>
+    const list: Tile[] = overview.flatMap((apt) =>
       apt.rooms.flatMap((room) => room.rects.map((rect) => ({ rect, apt, kind: room.kind }))));
     for (const c of cells) {
       if (planned.has(c.id)) continue;
       list.push({ rect: c.rect, apt: catalog.apartmentByCell.get(c.id) ?? null, kind: c.kind === "core" ? "core" : "cell" });
     }
     return list;
-  }, [catalog, cells, apartments]);
+  }, [catalog, cells, apartments, overview]);
   const finishes = useMemo(() => new Float32Array(tiles.length), [tiles]);
 
   const lines = useMemo(() => ({
@@ -598,8 +623,8 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
   const selectedLine = useMemo(
     // Along the wall tops, where the furniture can't hide it.
     () => (selected?.floor === floor && selected.tower === tower
-      ? outlineRects([cellsOf(catalog, selected).map((c) => c.rect)], top + WALL_H + 0.02) : []),
-    [catalog, selected, tower, floor, top],
+      ? outlineRects([cellsOf(catalog, selected).map((c) => c.rect)], top + (previewId ? ROOM_H : WALL_H) + 0.02) : []),
+    [catalog, selected, tower, floor, top, previewId],
   );
 
   useLayoutEffect(() => {
@@ -642,10 +667,12 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
       </instancedMesh>
       {lines.apartments.length > 0 && <Line points={lines.apartments} segments color="#2b2f36" lineWidth={1.5} />}
       {selectedLine.length > 0 && <Line points={selectedLine} segments color={SELECTED} lineWidth={3} />}
-      <FloorInteriors catalog={catalog} tower={tower} floor={floor!} apartments={apartments} top={top} plate={PLATE}
-        labels={detailed} night={props.time === "night"} />
+      <FloorInteriors catalog={catalog} tower={tower} floor={floor!} apartments={overview} top={top} plate={PLATE}
+        labels={detailed} finish={props.finish} night={props.time === "night"} />
       {apartments.map((apt) => {
-        const showRooms = apt.rooms.length > 0 && (detailed || (!compact && (apt.id === selected?.id || apt.id === hovered?.id)));
+        // Keep the selected furniture readable. Its details panel already identifies the unit.
+        if (apt.id === previewId) return null;
+        const showRooms = apt.rooms.length > 0 && !compact && (detailed || apt.id === selected?.id || apt.id === hovered?.id);
         return showRooms
           ? apt.rooms.map((room, i) => (
             <RoomLabel key={`${apt.id}-${i}`} room={room} z={top + 0.5}
@@ -919,9 +946,9 @@ function dollhouseView(catalog: Catalog, apt: Apartment): View {
   const s = catalog.towerById.get(apt.tower)?.turn ? -1 : 1;
   return {
     target: toWorld((x0 + x1) / 2, (y0 + y1) / 2, floorTop(catalog, apt) + 0.8),
-    direction: toWorld(0.25 * s, -0.62 * s, 0.85).normalize(),
+    direction: toWorld(0.22 * s, -0.43 * s, 0.93).normalize(),
     radius: Math.hypot(x1 - x0, y1 - y0) / 2 + 1,
-    halfWidth: ((x1 - x0) * 0.93 + (y1 - y0) * 0.375) * 0.56,
+    halfWidth: ((x1 - x0) * 0.89 + (y1 - y0) * 0.45) * 0.54,
   };
 }
 
@@ -933,7 +960,7 @@ type Lens = "outside" | "dollhouse" | "walk";
 function setLens(c: Controls, camera: PerspectiveCamera, lens: Lens, farthest: number) {
   const A = (c.constructor as typeof CameraControlsImpl).ACTION;
   const walk = lens === "walk";
-  camera.fov = walk ? 68 : 38;
+  camera.fov = walk ? (camera.aspect < 0.8 ? 83 : 70) : 38;
   // Far enough for the sky dome (4800 m round the camera) and its clouds.
   camera.near = walk ? 0.1 : 0.5;
   camera.far = walk ? 5000 : 6000;
@@ -952,7 +979,7 @@ function setLens(c: Controls, camera: PerspectiveCamera, lens: Lens, farthest: n
   c.mouseButtons.right = walk ? A.NONE : A.TRUCK;
   c.touches.two = walk ? A.TOUCH_ZOOM : A.TOUCH_DOLLY_TRUCK;
   c.touches.three = walk ? A.NONE : A.TOUCH_TRUCK;
-  if (!walk) c.zoomTo(1, true);
+  if (!walk) c.zoomTo(1, false);
 }
 
 /** With drawing on demand, things that arrive or settle over a moment
@@ -962,7 +989,7 @@ function Settle({ watch }: { watch: unknown[] }) {
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
     let frame = 0;
-    const until = performance.now() + 2500;
+    const until = performance.now() + 650;
     const tick = () => {
       invalidate();
       if (performance.now() < until) frame = requestAnimationFrame(tick);
@@ -1011,12 +1038,16 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
       plateZ, tower, selectedId: selected?.id ?? null, focusId: focus?.id ?? null, detailsOpen, preset, reset, inside: insideKey,
     };
     const home = preset ? presetView(catalog, preset, tower) : tower ? towerView(catalog, tower) : complexView(catalog);
+    // Cross walls with a brief dissolve at the destination. Flying through
+    // furniture or the ceiling makes it hard to tell where a room begins.
+    const wasWalking = before?.inside != null && before.inside !== "dollhouse";
+    const motion = !reduceMotion();
+    const changeRoom = before && before.inside !== insideKey && (wasWalking || lens === "walk");
+    if (changeRoom && motion) dom.animate([{ opacity: 0.42 }, { opacity: 1 }], { duration: 240, easing: "ease-out" });
     const go = (view: View, smooth: boolean) => {
       const { position: p, offset } = frame(view, camera, size, detailsOpen, dom);
       const t = view.target;
-      // An eye-level exit crosses solid walls on the way back to a cutaway.
-      // Snap back to the plan instead of flying through the building.
-      const animate = smooth && !(plateZ !== null && before?.inside != null && before.inside !== "dollhouse");
+      const animate = smooth && motion && !wasWalking;
       c.setFocalOffset(offset[0], offset[1], 0, animate);
       c.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, animate);
     };
@@ -1043,12 +1074,12 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
           return;
         }
       }
-      c.zoomTo(1, smooth);
+      c.zoomTo(1, false);
       const { eye, dir } = roomShot(catalog, selected, room);
       const z = floorTop(catalog, selected) + EYE;
-      const e = toWorld(eye[0], eye[1], z), t = toWorld(eye[0] + dir[0] * 0.01, eye[1] + dir[1] * 0.01, z - 0.0012);
-      c.setFocalOffset(0, 0, 0, smooth);
-      c.setLookAt(e.x, e.y, e.z, t.x, t.y, t.z, smooth);
+      const e = toWorld(eye[0], eye[1], z), t = toWorld(eye[0] + dir[0] * 0.01, eye[1] + dir[1] * 0.01, z - (inside === "balcony" ? 0.0012 : 0.0026));
+      c.setFocalOffset(0, 0, 0, false);
+      c.setLookAt(e.x, e.y, e.z, t.x, t.y, t.z, false);
       return;
     }
     if (before === null || refit) {
@@ -1163,6 +1194,6 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
   });
 
   return (
-    <CameraControls ref={ref} makeDefault smoothTime={0.6} />
+    <CameraControls ref={ref} makeDefault smoothTime={0.35} />
   );
 }

@@ -19,8 +19,8 @@ interface Props {
   onEnquire?: (apt: Apartment) => void;
   /** Another apartment: the next one on the floor, or the same layout on another floor. */
   onSelect: (apt: Apartment) => void;
-  /** Go inside: the dollhouse, or straight onto the balcony. */
-  onInside?: (mode: "dollhouse" | "balcony") => void;
+  /** Go inside: the dollhouse, a room or the balcony. */
+  onInside?: (mode: InsideMode) => void;
   /** The step inside asked for and on its way (the inside is still being built). */
   opening?: InsideMode | null;
   /** Open the apartment's printable brochure. */
@@ -196,13 +196,23 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
         <section className="details-section">
           <h3>{t.roomsTitle}</h3>
           <ul className="room-list">
-            {apt.rooms.map((r, i) => (
-              <li key={i}>
+            {apt.rooms.map((r, i) => {
+              const mode = r.kind === "balcony" ? "balcony" : i;
+              const content = <>
                 <i style={{ background: ROOM_FILL[r.kind] }} />
                 <span>{roomName(r, t)} {lang !== "az" && <span className="muted">{r.name}</span>}</span>
                 <strong>{formatArea(r.area_m2)}</strong>
-              </li>
-            ))}
+              </>;
+              return <li key={i}>
+                {onInside ? (
+                  <button type="button" className="visit-room" onClick={() => onInside(mode)}
+                    aria-label={`${t.goTo} ${roomName(r, t)} · ${formatArea(r.area_m2)}`} disabled={busy} aria-busy={opening === mode}>
+                    {content}
+                    {opening === mode ? <i className="spinner" aria-hidden="true" /> : <span aria-hidden="true">›</span>}
+                  </button>
+                ) : content}
+              </li>;
+            })}
           </ul>
         </section>
 

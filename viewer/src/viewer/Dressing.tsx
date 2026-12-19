@@ -20,12 +20,12 @@ export function random(seed: number) {
   };
 }
 
-export function SiteDressing({ landmarks, dressing, castShadows, night }:
-  { landmarks: LandmarksFile | null; dressing: Dressing; castShadows: boolean; night: boolean }) {
+export function SiteDressing({ closeUp, landmarks, dressing, castShadows, night }:
+  { closeUp: boolean; landmarks: LandmarksFile | null; dressing: Dressing; castShadows: boolean; night: boolean }) {
   return (
     <>
       <Suspense fallback={null}>
-        <Trees landmarks={landmarks} trees={dressing.trees} castShadows={castShadows} />
+        <Trees closeUp={closeUp} landmarks={landmarks} trees={dressing.trees} castShadows={castShadows} />
       </Suspense>
       <Suspense fallback={null}>
         <Vehicles dressing={dressing} night={night} />

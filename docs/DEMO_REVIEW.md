@@ -65,3 +65,36 @@ python3 blender/district.py buildings.json streets.json
 ```
 
 Deploy the updated viewer with the package. Version 2 of city.json adds an optional seventh value to each block, the rotation in degrees about the centre. The viewer still accepts six-value blocks. The combined size of city.json and ground.webp fell from 447,798 to 423,355 bytes. Building and rooftop boxes in this layer fell from 49,644 to 21,348 triangles across two instanced draws. These are asset and geometry measurements. They do not measure total frame time.
+
+## Furnished apartment walkthrough
+
+[Floor preview](demo/interior-preview.jpg) · [Living room](demo/interior-living.jpg) · [Kitchen](demo/interior-kitchen.jpg) · [Dark bedroom](demo/interior-bedroom.jpg)
+
+Open [A-99 on floor 12](http://localhost:5173/?tower=A&floor=12&apt=A-F12-2A). The overview uses simplified furniture. After the camera moves in, the selected unit reuses the detailed geometry from the dollhouse. Data Saver skips background preparation until a visitor asks to enter. The room list below the plan also opens each room directly. Switch finishes, step onto the balcony, then use Back twice to check that the selected apartment retains its finish.
+
+The catalog supplies the room areas. The furniture, proposed finishes, door positions, window openings and views are illustrative. The supplied static plan images and fallback renders are separate assets. Review them alongside the vendor plans before handover.
+
+The navigation follows two useful patterns. [Matterport Showcase](https://support.matterport.com/s/article/Share-Property-Layout-with-Showcase-Viewers?language=en_US) connects the floor plan and dollhouse with labelled room dimensions. [DI MATE](https://di-mate.com/) keeps apartment specifications, the floor plan and window views together. Here a buyer can use the room area to identify similar bedrooms and compare the outlook on different floors.
+
+### Regression checks
+
+With the local Vite demo open, run the following in the browser console. It checks the static export, including units outside the filtered sales inventory. It reports invalid furniture dimensions, cameras outside their room, collisions with furniture and open doors, and nearby storage obstructing the initial view.
+
+```js
+await import("/src/checkInteriors.ts").then(m => m.checkInteriors())
+```
+
+The Green export passed for 351 apartments and 2,145 room and balcony positions. Test different tower orientations, short landscape view, reduced motion, a fast sequence of floor changes, both finish packages and the no-WebGL fallback after changing the model.
+
+### Local performance check
+
+Medians from three runs per build in Chrome, 390 × 844 touch emulation, device scale 1, low quality, cache disabled, local Vite production preview. Start on tower A, choose floor 12, select A-99, tap View inside about 380 ms later, then choose the hallway. Entry times end two animation frames after the destination controls appear. They exclude the remaining camera movement.
+
+| Measurement | Prior build 19ac9e0 | Updated |
+| --- | ---: | ---: |
+| Navigation to first frame after loading overlay closes | 966 ms | 967 ms |
+| View inside to dollhouse controls | 1,821 ms | 483 ms |
+| Dollhouse to hallway controls | 181 ms | 148 ms |
+| Resource transfer through first room | 8.39 MB | 7.89 MB |
+
+The selected floor preview trades extra draw calls for detail. In the development WebGL counters for that view, draw calls rose from 123 to 174 while triangles fell from 1.11 million to 0.89 million. The full dollhouse dropped from 1.15 million to 0.78 million triangles. The renderer stopped drawing after the camera settled. The local test still recorded main-thread tasks over 100 ms during transitions. Test on physical phones over the target network before promising a frame rate or a load time.

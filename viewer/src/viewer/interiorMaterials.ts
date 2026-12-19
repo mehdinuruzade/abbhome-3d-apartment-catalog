@@ -1,3 +1,5 @@
+import { invalidate } from "@react-three/fiber";
+import { LOW_POWER } from "./assets";
 import { shared } from "../assetBase";
 import {
   Color, DoubleSide, MeshPhysicalMaterial, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader,
@@ -36,6 +38,7 @@ function tex(name: string, map: "diff" | "nor_gl" | "rough", size: number): Text
       base = loader.load(shared(`interior/${file}.webp`), () => {
         // The picture has arrived: every tile size of it can upload now.
         for (const [k, c] of cache) if (k.startsWith(`${file}_`)) c.needsUpdate = true;
+        invalidate();
       });
       files.set(file, base);
     }
@@ -44,7 +47,7 @@ function tex(name: string, map: "diff" | "nor_gl" | "rough", size: number): Text
     if (base.image) t.needsUpdate = true;
     t.wrapS = t.wrapT = RepeatWrapping;
     t.repeat.set(1 / size, 1 / size);
-    t.anisotropy = 8;
+    t.anisotropy = LOW_POWER ? 4 : 8;
     if (map === "diff") t.colorSpace = SRGBColorSpace;
     cache.set(key, t);
   }
@@ -88,35 +91,42 @@ const LIGHT: Record<IMat, Spec> = {
   glass: { color: "#e4f0f2", roughness: 0.04, opacity: 0.12 },
   mirror: { color: "#b4b9bb", roughness: 0.12, metalness: 0.15, clearcoat: 1,
     detail: `diffuseColor.rgb *= 0.8 + 0.25 * smoothstep(0.0, 1.0, fract(st.y * 0.6 + st.x * 0.3));` },
-  oak: { color: "#e2c7a2", surface: ["oak_veneer_01", 1.8], roughness: 0.75, bump: 0.6, clearcoat: 0.15, sat: 0.35, lift: 1.2 },
-  cabinet: { color: "#efebe3", roughness: 0.5 },
+  oak: { color: "#dabb95", surface: ["oak_veneer_01", 1.8], roughness: 0.75, bump: 0.6, clearcoat: 0.15, sat: 0.35, lift: 1.2 },
+  cabinet: { color: "#d6d1c5", roughness: 0.5 },
   worktop: { color: "#ebe7e0", roughness: 0.4, clearcoat: 0.2,
     detail: `{ float s = step(0.82, h21(floor(st * 300.0))) * 0.18 + step(0.96, h21(floor(st * 110.0) + 3.0)) * 0.35
         + step(0.985, h21(floor(st * 160.0) + 9.0)) * -0.4;
       diffuseColor.rgb *= (1.0 - s) * (0.97 + 0.05 * vnoise(st * 6.0)); }` },
-  wallTile: { color: "#f7f6f3", surface: ["long_white_tiles", 2.6], roughness: 0.6, bump: 0.8, clearcoat: 0.6, sat: 0.2, lift: 1.1 },
-  splash: { color: "#f3efe8", surface: ["long_white_tiles", 1.9], roughness: 0.6, bump: 0.8, clearcoat: 0.6, sat: 0.2, lift: 1.1 },
+  wallTile: { color: "#f7f6f3", surface: ["marble_01", 1.8], roughness: 0.58, bump: 0.35, clearcoat: 0.3, sat: 0.35, lift: 1.15 },
+  splash: { color: "#f3efe8", surface: ["marble_01", 1.8], roughness: 0.46, bump: 0.35, clearcoat: 0.3, sat: 0.35, lift: 1.15 },
   steel: { color: "#c8cbcd", roughness: 0.3, metalness: 1 },
   chrome: { color: "#e2e4e6", roughness: 0.08, metalness: 1 },
   blackGlass: { color: "#0c0d0e", roughness: 0.08, clearcoat: 1 },
   black: { color: "#26272a", roughness: 0.5 },
   ceramic: { color: "#fbfbf9", roughness: 0.12, clearcoat: 0.8 },
   ceramicIn: { color: "#f4f4f2", roughness: 0.12, clearcoat: 0.6, double: true },
-  sofa: { color: "#d9cfbf", surface: ["cotton_jersey", 0.5], reliefOnly: true, roughness: 1, bump: 1.2, sheen: "#ffffff" },
-  accent: { color: "#7d7c55", surface: ["rough_linen", 0.4], reliefOnly: true, roughness: 1, bump: 1, sheen: "#d9d6b0" },
-  accent2: { color: "#c09a72", surface: ["rough_linen", 0.4], reliefOnly: true, roughness: 1, bump: 1, sheen: "#f0d8b8" },
+  sofa: { color: "#ded2bb", surface: ["cotton_jersey", 0.5], reliefOnly: true, roughness: 1, bump: 1.2, sheen: "#ffffff" },
+  accent: { color: "#526a5e", surface: ["rough_linen", 0.4], reliefOnly: true, roughness: 1, bump: 1, sheen: "#d9d6b0" },
+  accent2: { color: "#b86e49", surface: ["rough_linen", 0.4], reliefOnly: true, roughness: 1, bump: 1, sheen: "#f0d8b8" },
   linen: { color: "#f7f5f0", surface: ["rough_linen", 0.45], reliefOnly: true, roughness: 1, bump: 1, sheen: "#ffffff" },
   duvet: { color: "#f1ede6", surface: ["rough_linen", 0.6], reliefOnly: true, roughness: 1, bump: 1.2, sheen: "#ffffff" },
-  throw: { color: "#cbb594", surface: ["knitted_fleece", 0.35], reliefOnly: true, roughness: 1, bump: 1.5, sheen: "#f1dfc2" },
+  throw: { color: "#788373", surface: ["knitted_fleece", 0.35], reliefOnly: true, roughness: 1, bump: 1.5, sheen: "#f1dfc2" },
   rug: { color: "#e4dccd", surface: ["curly_teddy_natural", 0.5], roughness: 1, bump: 1.2 },
   curtain: { color: "#efe9df", surface: ["rough_linen", 0.5], reliefOnly: true, roughness: 1, bump: 0.6, double: true, sheen: "#ffffff" },
   shade: { color: "#f3ece0", roughness: 0.9, double: true, emissive: "#ffcf96" },
   glow: { color: "#fff3e0", roughness: 0.4, emissive: "#ffe2bd" },
-  art: { color: "#e8e0d2", roughness: 0.9,
-    detail: `{ vec2 c = floor(st * vec2(2.2, 1.6) + 0.35 * vnoise(st * 1.7));
-      vec3 tone = mix(vec3(0.80, 0.74, 0.62), vec3(0.47, 0.49, 0.36), h21(c));
-      tone = mix(tone, vec3(0.86, 0.66, 0.48), step(0.7, h21(c + 5.0)));
-      diffuseColor.rgb = mix(diffuseColor.rgb, tone, 0.75) * (0.95 + 0.08 * vnoise(st * 40.0)); }` },
+  // The kit's print uses the central two thirds of its UV sheet. Draw
+  // the landscape in that frame so it stays upright on every facing.
+  art: { color: "#eee4d0", roughness: 0.9,
+    detail: `{ vec2 uv = vec2((vUv.x - 0.5) * 1.49 + 0.5, vUv.y);
+      bool companion = uv.x > 1.0;
+      if (companion) uv.x = 3.0 - uv.x;
+      vec2 sun = (uv - vec2(0.64, 0.32)) * vec2(0.67, 1.0);
+      vec3 ink = mix(diffuseColor.rgb, companion ? vec3(0.24,0.31,0.24) : vec3(0.74,0.22,0.08), 1.0-smoothstep(0.122,0.128,length(sun)));
+      ink = mix(ink, vec3(0.48,0.32,0.19), smoothstep(0.43,0.44,uv.y + 0.09*sin(uv.x*5.0)));
+      ink = mix(ink, vec3(0.11,0.21,0.17), smoothstep(0.61,0.62,uv.y - 0.11*sin(uv.x*4.4)));
+      ink = mix(ink, vec3(0.035,0.066,0.065), smoothstep(0.78,0.79,uv.y + 0.09*sin(uv.x*4.0)));
+      if (abs(uv.x-0.5)<0.44 && abs(uv.y-0.5)<0.46) diffuseColor.rgb = ink * (0.94+0.12*vnoise(st*120.0)); }` },
   paper: { color: "#e9e4da", roughness: 0.8 },
   plinth: { color: "#3a3936", roughness: 0.8 },
   screen: { color: "#050607", roughness: 0.15, clearcoat: 1 },
@@ -137,11 +147,11 @@ const DARK: Partial<Record<IMat, Partial<Spec>>> = {
   skirting: { color: "#4f4a45" },
   worktop: { color: "#55524e" },
   splash: { color: "#c9c4ba" },
-  wallTile: { color: "#dcd8d0" },
+  wallTile: { color: "#b1aba6", surface: ["granite_tile", 1.6] },
   sofa: { color: "#8a8174" },
   accent: { color: "#b48f62" },
   duvet: { color: "#e7dfd2" },
-  throw: { color: "#6f6a52" },
+  throw: { color: "#9b644a" },
   rug: { color: "#9a9083" },
   curtain: { color: "#b9ab96" },
   frame: { color: "#222326" },
@@ -158,7 +168,7 @@ export function makeInteriorMaterials(finish: Finish): Record<IMat, MeshStandard
   const out = {} as Record<IMat, MeshStandardMaterial>;
   for (const key of Object.keys(LIGHT) as IMat[]) {
     const s: Spec = { ...LIGHT[key], ...(finish === "dark" ? DARK[key] : {}) };
-    const physical = s.clearcoat !== undefined || s.sheen !== undefined;
+    const physical = !LOW_POWER && (s.clearcoat !== undefined || s.sheen !== undefined);
     const params = {
       color: new Color(s.color), roughness: s.roughness ?? 0.8, metalness: s.metalness ?? 0,
       transparent: s.opacity !== undefined, opacity: s.opacity ?? 1, depthWrite: s.opacity === undefined,
@@ -168,12 +178,20 @@ export function makeInteriorMaterials(finish: Finish): Record<IMat, MeshStandard
       ? new MeshPhysicalMaterial({ ...params, clearcoat: s.clearcoat ?? 0, clearcoatRoughness: 0.25,
         sheen: s.sheen ? 0.6 : 0, sheenColor: new Color(s.sheen ?? "#ffffff"), sheenRoughness: 0.6 })
       : new MeshStandardMaterial(params);
+    if (key === "art") {
+      // Give the second print of a pair a mirrored landscape and a green sun.
+      m.defines = { ...m.defines, USE_UV: "" };
+      m.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace("#include <uv_vertex>",
+          "#include <uv_vertex>\n vUv.x += float(gl_InstanceID % 2) * 1.342;");
+      };
+    }
     if (s.surface) {
       const [name, size] = s.surface;
       if (!s.reliefOnly) m.map = tex(name, "diff", size);
       m.normalMap = tex(name, "nor_gl", size);
       m.normalScale.setScalar(s.bump ?? 1);
-      m.roughnessMap = tex(name, "rough", size);
+      if (!LOW_POWER) m.roughnessMap = tex(name, "rough", size);
     }
     if (s.emissive) {
       m.emissive = new Color(s.emissive);
@@ -181,7 +199,7 @@ export function makeInteriorMaterials(finish: Finish): Record<IMat, MeshStandard
     }
     m.name = key;
     const grade = s.sat !== undefined || s.lift !== undefined ? gradeChunk(s.sat ?? 1, s.lift ?? 1) : "";
-    out[key] = roomLit(m, `${key}-${finish}`, grade + (s.detail ?? "") || undefined);
+    out[key] = roomLit(m, grade + (s.detail ?? "") || undefined);
   }
   return out;
 }

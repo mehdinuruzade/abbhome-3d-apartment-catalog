@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { useLoader } from "@react-three/fiber";
+import { useFrame, useLoader } from "@react-three/fiber";
 import { useGLTF } from "./gltf";
 import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedMesh, Matrix4, type Mesh, MeshStandardMaterial,
-  Quaternion, SRGBColorSpace, TextureLoader, Vector3,
+  Frustum, Quaternion, Sphere, SRGBColorSpace, TextureLoader, Vector3,
 } from "three";
 import { Woodland } from "./Woodland";
 import type { Dressing, LandmarksFile, TreeKind } from "../catalog/types";
@@ -93,7 +93,7 @@ function leafMaterial(map: MeshStandardMaterial["map"]) {
   return m;
 }
 
-export function Trees({ trees, castShadows, landmarks }: { landmarks: LandmarksFile | null; trees: Dressing["trees"]; castShadows: boolean }) {
+export function Trees({ trees, castShadows, landmarks, closeUp }: { closeUp: boolean; landmarks: LandmarksFile | null; trees: Dressing["trees"]; castShadows: boolean }) {
   const { nodes } = useGLTF(TREES_URL());
   const atlas = useLoader(TextureLoader, LEAVES_URL());
   const parts = useMemo(() => {
@@ -144,32 +144,73 @@ export function Trees({ trees, castShadows, landmarks }: { landmarks: LandmarksF
         ? <Woodland key={park.label} park={park} existing={trees} atlas={atlas} /> : null)}
       {groups.map((g) => (
         <group key={g.key}>
-          <Part list={g.list} geometry={parts.geo(g.leaves)} material={parts.leaves} tinted castShadow={castShadows} />
+          <Part closeUp={closeUp} list={g.list} geometry={parts.geo(g.leaves)} material={parts.leaves} tinted castShadow={castShadows} />
           {/* The light crowns are sparser: a dark core inside keeps them from looking see-through. */}
-          {g.lod && <Part list={g.list} geometry={parts.geo(g.core)} material={parts.core} castShadow={false} />}
-          <Part list={g.list} geometry={parts.geo(g.wood)} material={parts.wood} castShadow={castShadows} />
+          {g.lod && <Part closeUp={closeUp} list={g.list} geometry={parts.geo(g.core)} material={parts.core} castShadow={false} />}
+          <Part closeUp={closeUp} list={g.list} geometry={parts.geo(g.wood)} material={parts.wood} castShadow={castShadows} />
         </group>
       ))}
     </>
   );
 }
 
-function Part({ list, geometry, material, tinted = false, castShadow }: {
+function Part({ list, geometry, material, tinted = false, castShadow, closeUp }: {
+  closeUp: boolean;
   list: Placed[]; geometry: BufferGeometry | null; material: MeshStandardMaterial; tinted?: boolean; castShadow: boolean;
 }) {
   const ref = useRef<InstancedMesh>(null!);
+  // A species spans the entire site, so Three's batch bounding sphere
+  // cannot reject the trees outside a close-up. Compact only the visible
+  // transforms into the existing draw, retaining each tree's original tint.
+  const instances = useMemo(() => {
+    const turn = new Quaternion(), up = new Vector3(0, 0, 1);
+    if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
+    return list.map(({ x, y, w, h, turn: angle, tint }) => {
+      const matrix = new Matrix4().compose(new Vector3(x, y, 0), turn.setFromAxisAngle(up, angle), new Vector3(w, w, h));
+      const bounds = geometry?.boundingSphere?.clone().applyMatrix4(matrix) ?? new Sphere();
+      return { matrix, bounds, color: new Color(tint) };
+    });
+  }, [list, geometry]);
+  const state = useMemo(() => ({ slots: new Int32Array(list.length), frustum: new Frustum(), projection: new Matrix4() }), [list]);
   useLayoutEffect(() => {
     if (!geometry) return;
-    const m = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 0, 1), c = new Color();
-    list.forEach(({ x, y, w, h, turn, tint }, i) => {
-      m.compose(new Vector3(x, y, 0), q.setFromAxisAngle(up, turn), new Vector3(w, w, h));
-      ref.current.setMatrixAt(i, m);
-      if (tinted) ref.current.setColorAt(i, c.set(tint));
+    const mesh = ref.current;
+    mesh.count = instances.length;
+    instances.forEach(({ matrix, color }, i) => {
+      mesh.setMatrixAt(i, matrix);
+      if (tinted) mesh.setColorAt(i, color);
+      state.slots[i] = i;
     });
-    ref.current.instanceMatrix.needsUpdate = true;
-    if (ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true;
-    ref.current.computeBoundingSphere();
-  }, [list, geometry, tinted]);
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [instances, geometry, tinted, state, closeUp]);
+  useFrame(({ camera }) => {
+    if (!closeUp || !geometry) return;
+    const mesh = ref.current;
+    const { slots, projection, frustum } = state;
+    camera.updateMatrixWorld();
+    mesh.updateWorldMatrix(true, false);
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+    frustum.setFromProjectionMatrix(projection);
+    let count = 0, changed = false;
+    for (let i = 0; i < instances.length; i++) {
+      const tree = instances[i];
+      if (!frustum.intersectsSphere(tree.bounds)) continue;
+      if (slots[count] !== i) {
+        slots[count] = i;
+        mesh.setMatrixAt(count, tree.matrix);
+        if (tinted) mesh.setColorAt(count, tree.color);
+        changed = true;
+      }
+      count++;
+    }
+    mesh.count = count;
+    if (changed) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  });
   if (!geometry) return null;
   return <instancedMesh ref={ref} args={[geometry, material, list.length]} castShadow={castShadow} receiveShadow />;
 }

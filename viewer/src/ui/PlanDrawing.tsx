@@ -9,7 +9,7 @@ import type { CoreFeature, Room, RoomKind } from "../catalog/types";
 
 type Finish = "parquet" | "tiles" | "ceramic" | "deck";
 const FINISH: Record<RoomKind, Finish> = {
-  living: "parquet", bedroom: "parquet", hall: "parquet", kitchen: "tiles", bathroom: "ceramic", balcony: "deck",
+  living: "parquet", bedroom: "parquet", hall: "tiles", kitchen: "parquet", bathroom: "ceramic", balcony: "deck",
 };
 
 /** Floor-finish patterns, ids prefixed with `id`: oak planks, large stone tiles,
@@ -139,8 +139,9 @@ function symbol({ kind, w, d }: Item): ReactNode {
       const pw = (w - 0.3 - (n - 1) * 0.1) / n;
       return (
         <>
+          {box(l - 0.45, 0.75, w + 0.9, d - 0.2, "pf-rug")}
           {box(l, 0, w, d)}
-          {box(l, 0.62, w, d - 0.62, "pf-blanket")}
+          {box(l - 0.04, d - 0.62, w + 0.08, 0.44, "pf-blanket")}
           <line x1={l} y1={0.8} x2={-l} y2={0.8} />
           {Array.from({ length: n }, (_, k) => <g key={k}>{box(l + 0.15 + k * (pw + 0.1), 0.14, pw, 0.36, "pf", 0.06)}</g>)}
           {box(l, 0, w, 0.08, "pf-wood")}

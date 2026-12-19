@@ -4,7 +4,7 @@ import { MeshBasicMaterial, MeshStandardMaterial, type InstancedMesh, type Mater
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { Catalog } from "../catalog/catalog";
-import { interiorOf, itemRect, type Item, type Wall, type WallKind } from "../catalog/interior";
+import { interiorOf, itemRect, WALL_THICKNESS as T, type Item, type Wall, type WallKind } from "../catalog/interior";
 import type { Apartment, CoreFeature, Facade, RoomKind } from "../catalog/types";
 import { placeBoxes } from "./geometry";
 import { useT } from "../i18n";
@@ -40,17 +40,17 @@ const MATERIALS: Record<Mat, { color: string; roughness?: number; metalness?: nu
   stone: { color: "#c9c5bd", roughness: 0.85 },
   deck: { color: "#a8916f", roughness: 0.9 },
   door: { color: "#fbfaf7", roughness: 0.6 },
-  fabric: { color: "#8e959d", roughness: 0.95 },
-  fabricDark: { color: "#6d747c", roughness: 0.95 },
+  fabric: { color: "#d9cfbf", roughness: 0.95 },
+  fabricDark: { color: "#b4a48d", roughness: 0.95 },
   linen: { color: "#f2efe9", roughness: 0.95 },
-  blanket: { color: "#8fa8bf", roughness: 0.95 },
+  blanket: { color: "#788373", roughness: 0.95 },
   wood: { color: "#8f6e4c", roughness: 0.7 },
   woodLight: { color: "#cdb18b", roughness: 0.7 },
   white: { color: "#efede8", roughness: 0.5 },
-  worktop: { color: "#3b3936", roughness: 0.4 },
+  worktop: { color: "#ebe7e0", roughness: 0.4 },
   ceramic: { color: "#fbfbfb", roughness: 0.25 },
   water: { color: "#bfe0ea", roughness: 0.15 },
-  rug: { color: "#bba68a", roughness: 1 },
+  rug: { color: "#d5c8b5", roughness: 1 },
   pot: { color: "#b47d50", roughness: 0.9 },
   leaf: { color: "#5d8a48", roughness: 0.9 },
   skirting: { color: "#fbfaf7", roughness: 0.5 },
@@ -157,8 +157,10 @@ function basicParts({ kind, w, d }: Item, h: number): Part[] {
       const n = w > 1.2 ? 2 : 1;
       const pw = (w - 0.3 - (n - 1) * 0.1) / n;
       return [
+        ["rug", l - 0.45, 0.75, 0, r + 0.45, d + 0.55, 0.014],
         ["wood", l, 0, 0, r, d, 0.28], ["woodLight", l, 0, 0, r, 0.08, 0.85],
-        ["linen", l + 0.03, 0.08, 0.28, r - 0.03, d - 0.03, 0.5], ["blanket", l + 0.01, 0.62, 0.46, r - 0.01, d - 0.01, 0.56],
+        ["linen", l + 0.03, 0.08, 0.28, r - 0.03, d - 0.03, 0.5], ["linen", l + 0.01, 0.62, 0.46, r - 0.01, d - 0.01, 0.56],
+        ["blanket", l - 0.04, d - 0.62, 0.55, r + 0.04, d - 0.18, 0.61],
         ["linen", l + 0.02, 0.6, 0.5, r - 0.02, 0.8, 0.575],
         ...Array.from({ length: n }, (_, k): Part => ["linen", l + 0.15 + k * (pw + 0.1), 0.14, 0.5, l + 0.15 + k * (pw + 0.1) + pw, 0.5, 0.6]),
       ];
@@ -192,7 +194,7 @@ function basicParts({ kind, w, d }: Item, h: number): Part[] {
       ];
     }
     case "kitchen": {
-      const sink = l + Math.min(1.0, w * 0.32);
+      const sink = l + Math.min(0.9, Math.max(0.35, w * 0.3));
       return [
         ["white", l, 0, 0, r, d, 0.86], ["worktop", l, 0, 0.86, r, d, 0.9],
         ["steel", sink - 0.28, 0.1, 0.9, sink + 0.28, 0.5, 0.905],
@@ -218,7 +220,6 @@ function basicParts({ kind, w, d }: Item, h: number): Part[] {
  *  rise to the ceiling with skirting, and windows get a sill, frames and a
  *  lintel. */
 export function wallBoxes({ a, b, kind }: Wall, add: (mat: Mat, box: Box) => void, h = WALL_H) {
-  const T: Record<WallKind, number> = { outer: 0.22, inner: 0.1, window: 0.22, glazing: 0.12, railing: 0.06 };
   const slab = (t: number, z0: number, z1: number, extend: number): Box => {
     const horizontal = Math.abs(a[1] - b[1]) < 1e-3;
     const [lo, hi] = horizontal ? [Math.min(a[0], b[0]), Math.max(a[0], b[0])] : [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
@@ -364,6 +365,7 @@ interface Props {
   /** The plate's thickness, for floor pieces that reach past the cells. */
   plate: number;
   labels: boolean;
+  finish: Finish;
   /** Lights on inside: the moon alone would leave the rooms black. */
   night: boolean;
 }
@@ -371,7 +373,7 @@ interface Props {
 const NO_CORE: CoreFeature[] = [];
 
 /** Walls, doors and furniture of every apartment on the floor, and its core. */
-export function FloorInteriors({ catalog, tower, floor, apartments, top, plate, labels, night }: Props) {
+export function FloorInteriors({ catalog, tower, floor, apartments, top, plate, labels, night, finish }: Props) {
   const core = catalog.corePlan?.floors.includes(floor) ? catalog.corePlan.towers[tower] ?? NO_CORE : NO_CORE;
   const groups = useMemo(() => {
     const out = new Map<Mat, Box[]>();
@@ -404,8 +406,8 @@ export function FloorInteriors({ catalog, tower, floor, apartments, top, plate, 
   return (
     <>
       {groups.map(([mat, boxes]) => SOFT.has(mat)
-        ? <Rounded key={mat} mat={mat} boxes={boxes} night={night} />
-        : <Instances key={`${mat}-${boxes.length}`} mat={mat} boxes={boxes} night={night} />)}
+        ? <Rounded key={mat} mat={mat} boxes={boxes} night={night} finish={finish} />
+        : <Instances key={`${mat}-${boxes.length}`} mat={mat} boxes={boxes} night={night} finish={finish} />)}
       {labels && blocks.map((b, i) => (
         <Html key={i} position={[(b.rect[0] + b.rect[2]) / 2, (b.rect[1] + b.rect[3]) / 2, top + WALL_H + 0.3]}
           center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
@@ -443,7 +445,7 @@ export function Rounded({ mat, boxes, night, finish, glow }:
 }
 
 /** Finish codes for the floor-plate tiles' aFinish attribute: 0 plain. */
-export const FINISH_CODE: Record<RoomKind, number> = { living: 1, bedroom: 1, hall: 1, kitchen: 2, bathroom: 3, balcony: 4 };
+export const FINISH_CODE: Record<RoomKind, number> = { living: 1, bedroom: 1, hall: 2, kitchen: 1, bathroom: 3, balcony: 4 };
 
 /** The floor plate's tiles: plain colours, or (where aFinish says) oak
  *  planks, stone or ceramic tiles, or deck boards drawn over the colour. Lit

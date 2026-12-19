@@ -5,8 +5,9 @@ import {
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { roomAnchor, type Catalog } from "../catalog/catalog";
-import { interiorOf, itemPoint, type Item, type Rect, type Wall, type WallKind } from "../catalog/interior";
+import { interiorOf, itemPoint, type Item, type Rect, type Wall, WALL_THICKNESS as T } from "../catalog/interior";
 import type { Apartment, Facade } from "../catalog/types";
+import { LOW_POWER } from "./assets";
 import { HEAD, SILL, wallBoxes, type Mat } from "./Interiors";
 import type { IMat } from "./interiorMaterials";
 
@@ -53,7 +54,6 @@ export interface InteriorGeometry {
 }
 
 const NORMAL: Record<Facade, [number, number]> = { S: [0, -1], N: [0, 1], W: [-1, 0], E: [1, 0] };
-const T: Record<WallKind, number> = { outer: 0.22, inner: 0.1, window: 0.22, glazing: 0.12, railing: 0.06 };
 const Y_UP = new Matrix4().makeRotationX(Math.PI / 2);
 
 /** Collects geometry per material in building coordinates. Pieces are given
@@ -129,7 +129,7 @@ class Builder {
     puff = 0.02, tilt = 0, turn = 0, crease = 0.004) {
     const [w, d, h] = [u1 - u0, v1 - v0, z1 - z0];
     const rr = Math.min(r, 0.49 * Math.min(w, d, h));
-    let g: BufferGeometry = new RoundedBoxGeometry(w, d, h, 4, rr);
+    let g: BufferGeometry = new RoundedBoxGeometry(w, d, h, LOW_POWER ? 2 : 4, rr);
     g.deleteAttribute("uv");
     g.deleteAttribute("normal");
     g = mergeVertices(g, 1e-4);
@@ -217,56 +217,6 @@ class Builder {
     }
     return { geoms, kit: this.kit, lamps: this.lamps };
   }
-}
-
-// ------------------------------------------------------------------ fit --
-
-/** The item moved off the walls it was set into: the layout puts backs on the
- *  walls' centre lines, so pieces would sink half a wall deep. The back moves
- *  forward to the wall's face; sides cut by a wall shrink (wide pieces) or
- *  move clear (narrow ones). */
-function fitted(item: Item, walls: Wall[]): Item & { glassBack: boolean } {
-  const [fx, fy] = NORMAL[item.facing];
-  const toLocal = (x: number, y: number): [number, number] => {
-    const [dx, dy] = [x - item.at[0], y - item.at[1]];
-    return [dx * fy - dy * fx, dx * fx + dy * fy];
-  };
-  let u0 = -item.w / 2, u1 = item.w / 2, v0 = 0, v1 = item.d;
-  let back = 0, front = 0, left = 0, right = 0;
-  let glassBack = false;
-  for (const w of walls) {
-    if (w.kind === "railing") continue;
-    const t = T[w.kind] / 2 + 0.004;
-    const horizontal = Math.abs(w.a[1] - w.b[1]) < 1e-3;
-    const [x0, y0, x1, y1] = horizontal
-      ? [Math.min(w.a[0], w.b[0]) - (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[1] - t, Math.max(w.a[0], w.b[0]) + (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[1] + t]
-      : [w.a[0] - t, Math.min(w.a[1], w.b[1]) - (w.kind === "outer" || w.kind === "inner" ? t : 0), w.a[0] + t, Math.max(w.a[1], w.b[1]) + (w.kind === "outer" || w.kind === "inner" ? t : 0)];
-    const [pa, pb] = [toLocal(x0, y0), toLocal(x1, y1)];
-    const [a0, a1] = [Math.min(pa[0], pb[0]), Math.max(pa[0], pb[0])];
-    const [b0, b1] = [Math.min(pa[1], pb[1]), Math.max(pa[1], pb[1])];
-    if (a1 <= u0 + 1e-3 || a0 >= u1 - 1e-3 || b1 <= v0 + 1e-3 || b0 >= v1 - 1e-3) continue;
-    const alongU = a1 - a0 > b1 - b0;
-    if (alongU) {
-      if ((b0 + b1) / 2 < item.d / 2) {
-        back = Math.max(back, b1 - v0);
-        if (w.kind === "glazing" || w.kind === "window") glassBack = true;
-      }
-      else front = Math.max(front, v1 - b0);
-    } else if ((a0 + a1) / 2 < 0) left = Math.max(left, a1 - u0);
-    else right = Math.max(right, u1 - a0);
-  }
-  v0 += back;
-  v1 += back;
-  if (front > 0) v1 = Math.max(v0 + 0.2, Math.min(v1, item.d - front));
-  if (item.w < 0.9 && (left > 0) !== (right > 0)) {
-    const shift = left > 0 ? left : -right;
-    u0 += shift;
-    u1 += shift;
-  } else {
-    u0 += left;
-    u1 -= right;
-  }
-  return { ...item, at: itemPoint(item, (u0 + u1) / 2, v0), w: u1 - u0, d: v1 - v0, glassBack };
 }
 
 // -------------------------------------------------------------- the shell --
@@ -419,21 +369,18 @@ function windowsOf(apt: Apartment, walls: Wall[], top: number): WindowLight[] {
 
 // ----------------------------------------------------------- furniture --
 
-const FREE = new Set<Item["kind"]>(["rug", "coffee_table", "chair", "armchair", "dining", "bistro"]);
-
 const roomOf = (apt: Apartment, x: number, y: number) => apt.rooms.findIndex((r) => r.rects.some((R) => inRect(R, x, y)));
 
-function furnish(b: Builder, apt: Apartment, items: Item[], walls: Wall[]) {
+function furnish(b: Builder, apt: Apartment, items: ReturnType<typeof interiorOf>["items"]) {
   let plants = 0;
-  for (const raw of items) {
-    const it = FREE.has(raw.kind) ? { ...raw, glassBack: false } : fitted(raw, walls);
+  for (const it of items) {
     b.item(it);
     const { w, d } = it;
     const l = -w / 2, r = w / 2;
     const c = itemPoint(it, 0, d / 2);
     const room = roomOf(apt, c[0], c[1]);
     switch (it.kind) {
-      case "bed": bed(b, w, d, room); break;
+      case "bed": bed(b, w, d, it.glassBack); break;
       case "nightstand":
       {
         const s = Math.min(1, w / 0.55, d / 0.45);
@@ -449,7 +396,7 @@ function furnish(b: Builder, apt: Apartment, items: Item[], walls: Wall[]) {
       case "desk": desk(b, w, d, room); break;
       case "chair": b.piece("dining_chair_02", 0, d / 2, 0, 0, 1); break;
       case "armchair": b.piece("modern_arm_chair_01", 0, d / 2, 0, 0, Math.min(1, w / 0.82, d / 0.95)); break;
-      case "sofa": sofa(b, w, d); break;
+      case "sofa": sofa(b, w, d, it.glassBack); break;
       case "coffee_table":
         b.piece("modern_coffee_table_01", 0, d / 2, 0, Math.PI / 2, Math.min(1.1, w / 1.2, d / 0.6) * 1.0);
         b.piece("ceramic_vase_02", w * 0.22, d / 2, 0.39, 0, 0.55);
@@ -457,7 +404,7 @@ function furnish(b: Builder, apt: Apartment, items: Item[], walls: Wall[]) {
       case "rug": b.box("rug", l, 0, 0, r, d, 0.014, 0.006); break;
       case "tv_unit": tvUnit(b, w, d, it.glassBack); break;
       case "dining": dining(b, w, d); break;
-      case "kitchen": kitchen(b, w, d); break;
+      case "kitchen": kitchen(b, w, d, room); break;
       case "fridge": tall(b, w, d); break;
       case "bath": bath(b, w, d); break;
       case "shower": shower(b, w, d); break;
@@ -484,12 +431,33 @@ function tableLamp(b: Builder, u: number, v: number, z: number, room: number) {
   b.lamp(u, v, z + 0.36, 0.35, room);
 }
 
-function bed(b: Builder, w: number, d: number, _room: number) {
+/** Shallow oak battens on a recessed backing. The strips merge into the
+ *  existing oak mesh, including the sides visible from an oblique view. */
+function battens(b: Builder, l: number, r: number, base: number, h: number) {
+  b.box("plinth", l, 0, base, r, 0.014, h);
+  const n = Math.ceil((r - l) / 0.065);
+  const pitch = (r - l) / n;
+  for (let i = 0; i < n; i++) {
+    const x = l + i * pitch;
+    b.box("oak", x, 0.014, base, x + pitch - 0.011, 0.036, h, 0, "z");
+  }
+}
+
+function bed(b: Builder, w: number, d: number, glass: boolean) {
   const l = -w / 2, r = w / 2;
   // A rug under the lower two thirds of the bed.
   b.box("rug", l - 0.45, 0.75, 0, r + 0.45, d + 0.55, 0.014, 0.006);
   // Upholstered headboard, oak frame on short legs, mattress.
-  b.cushion("sofa", l - 0.05, 0, 0.12, r + 0.05, 0.09, 1.12, 0.04, 0.012, 0, 0, 0.002);
+  if (!glass) {
+    battens(b, l, r, 1.08, ROOM_H - 0.03);
+    b.box("glow", l, 0.04, 1.1, r, 0.07, 1.117);
+    b.box("oak", l, 0, 1.07, r, 0.095, 1.1);
+  }
+  const pads = w > 1.2 ? 4 : 2;
+  for (let i = 0; i < pads; i++) {
+    const u = l + i * w / pads;
+    b.box("sofa", u + 0.004, 0, 0.12, u + w / pads - 0.004, 0.1, 1.07, 0.035);
+  }
   b.box("oak", l, 0.06, 0.1, r, d, 0.3, 0.012);
   for (const [u, v] of [[l + 0.06, 0.15], [r - 0.06, 0.15], [l + 0.06, d - 0.06], [r - 0.06, d - 0.06]]) b.cyl("oak", u, v, 0, 0.1, 0.022, 0.026, 12);
   b.cushion("linen", l + 0.02, 0.1, 0.3, r - 0.02, d - 0.01, 0.52, 0.06, 0.008, 0, 0, 0.001);
@@ -506,9 +474,8 @@ function bed(b: Builder, w: number, d: number, _room: number) {
   }
   b.cushion("accent", -0.2, 0.42, 0.6, 0.2, 0.56, 0.86, 0.05, 0.035, -0.45, (b.rand() - 0.5) * 0.3, 0.003);
   b.cushion("throw", l - 0.07, d - 0.62, 0.47, r + 0.07, d - 0.18, 0.625, 0.02, 0.008, 0, 0, 0.006);
-  // A picture over the bed.
-  b.piece("hanging_picture_frame_01", w > 1.2 ? -0.36 : 0, 0.01, 1.3, 0, 0.75);
-  if (w > 1.2) b.piece("hanging_picture_frame_01", 0.36, 0.01, 1.3, 0, 0.75);
+  // A single large print centred between the bedside lamps.
+  if (!glass) b.piece("hanging_picture_frame_01", 0, 0.049, 1.32, 0, 1.25);
 }
 
 /** Tall cupboards: carcass, doors with a shadow gap and bar handles, a plinth. */
@@ -563,7 +530,7 @@ function desk(b: Builder, w: number, d: number, room: number) {
   b.piece("potted_plant_04", l + 0.55, 0.12, 0.75, 0, 1);
 }
 
-function sofa(b: Builder, w: number, d: number) {
+function sofa(b: Builder, w: number, d: number, glass: boolean) {
   const l = -w / 2, r = w / 2;
   const seats = Math.max(1, Math.round((w - 0.4) / 0.75));
   const sw = (w - 0.36) / seats;
@@ -582,26 +549,34 @@ function sofa(b: Builder, w: number, d: number) {
   b.cushion("accent2", r - 0.64, 0.3, 0.52, r - 0.22, 0.44, 0.93, 0.06, 0.045, -0.75, -0.3, 0.004);
   if (w > 2.0) b.cushion("linen", r - 1.02, 0.3, 0.52, r - 0.66, 0.42, 0.86, 0.05, 0.04, -0.75, 0.15, 0.004);
   b.cushion("throw", l - 0.015, -0.01, 0.6, l + 0.38, d + 0.015, 0.66, 0.02, 0.006, 0, 0, 0.004);
-  // Pictures over it.
-  if (w > 1.4) {
-    b.piece("hanging_picture_frame_01", -0.34, 0.01, 1.2, 0, 0.8);
-    b.piece("hanging_picture_frame_01", 0.34, 0.01, 1.2, 0, 0.8);
+  if (w > 1.4 && !glass) {
+    // An inset textile panel with a ledge, oak reveals and a pair of prints.
+    b.box("accent", l, 0, 0.8, r, 0.019, ROOM_H);
+    for (const u of [l, r - 0.21]) battens(b, u, u + 0.21, 0.8, ROOM_H);
+    b.box("oak", l + 0.21, 0.02, 1.135, r - 0.21, 0.125, 1.16);
+    const scale = Math.min(1.21, (w - 0.6) / 1.3);
+    for (const side of [-1, 1]) b.piece("hanging_picture_frame_01", side * 0.35 * scale, 0.05, 1.16, 0, scale);
   }
 }
 
 function tvUnit(b: Builder, w: number, d: number, onStand: boolean) {
   const l = -w / 2, r = w / 2;
-  for (const u of [l + 0.08, r - 0.08]) for (const v of [0.06, d - 0.06]) b.cyl("black", u, v, 0, 0.12, 0.014, 0.014, 10);
+  if (onStand) {
+    for (const u of [l + 0.08, r - 0.08]) for (const v of [0.06, d - 0.06]) b.cyl("black", u, v, 0, 0.12, 0.014, 0.014, 10);
+  } else {
+    battens(b, l, r, 0.5, ROOM_H);
+    b.box("glow", l + 0.04, 0.04, 0.104, r - 0.04, 0.06, 0.12);
+  }
   b.box("oak", l, 0, 0.12, r, d, 0.5, 0.006);
   const n = 3;
   for (let k = 0; k < n; k++) {
     const u0 = l + 0.01 + (k * (w - 0.02)) / n + 0.002, u1 = l + 0.01 + ((k + 1) * (w - 0.02)) / n - 0.002;
-    b.box("oak", u0, d, 0.14, u1, d + 0.006, 0.48, 0.002);
+    b.box("cabinet", u0, d, 0.14, u1, d + 0.006, 0.48, 0.002);
     b.box("black", (u0 + u1) / 2 - 0.08, d + 0.006, 0.44, (u0 + u1) / 2 + 0.08, d + 0.02, 0.452, 0.004);
   }
   // A 55" screen on the wall (on a stand when the unit stands at a window), a few things on the unit.
   const tw = Math.min(1.24, w - 0.3);
-  const [tz, tv] = onStand ? [0.6, d * 0.35] : [0.95, 0.01];
+  const [tz, tv] = onStand ? [0.6, d * 0.35] : [0.95, 0.045];
   if (onStand) {
     b.box("black", -0.2, tv - 0.08, 0.5, 0.2, tv + 0.12, 0.51, 0.004);
     b.box("black", -0.03, tv + 0.01, 0.51, 0.03, tv + 0.03, tz + 0.1);
@@ -633,7 +608,7 @@ function dining(b: Builder, w: number, d: number) {
 /** The kitchen run: plinth, carcasses with doors and drawers, an oven under
  *  the hob, a sink with a mixer tap, stone worktop, tiled splashback, wall
  *  units with a hood and a light strip under them. */
-function kitchen(b: Builder, w: number, d: number) {
+function kitchen(b: Builder, w: number, d: number, room: number) {
   const l = -w / 2, r = w / 2;
   const WT = 0.88, TOP = 0.92;
   b.box("plinth", l, 0, 0, r, d - 0.06, 0.1);
@@ -683,26 +658,29 @@ function kitchen(b: Builder, w: number, d: number) {
     for (const [du, dv, rad] of [[-0.14, 0.18, 0.09], [0.14, 0.18, 0.07], [-0.14, 0.42, 0.07], [0.14, 0.42, 0.09]]) {
       b.ring("steel", hob + du, dv, TOP + 0.0065, rad, 0.0018);
     }
-    // Hood over the hob.
-    b.box("steel", hob - 0.3, 0, 1.5, hob + 0.3, 0.5, 1.58, 0.01);
-    b.box("steel", hob - 0.14, 0, 1.58, hob + 0.14, 0.26, 2.3, 0.004);
+    // Integrated extractor below a continuous row of oak fronts.
+    b.box("steel", hob - 0.3, 0.1, 1.46, hob + 0.3, 0.44, 1.5, 0.008);
   }
-  // Splashback tiles to the wall units, the wall units and their light.
+  // Stone splashback to the wall units, the wall units and their light.
   b.box("splash", l, -0.004, TOP, r, 0.008, 1.5);
   const units = Math.max(1, Math.round(w / 0.6));
   const uw = w / units;
   for (let k = 0; k < units; k++) {
     const u0 = l + k * uw + 0.002, u1 = l + (k + 1) * uw - 0.002;
-    if (hob !== null && u1 > hob - 0.3 && u0 < hob + 0.3) continue;
+
     b.box("cabinet", u0, 0.008, 1.5, u1, 0.33, 2.3);
-    b.box("cabinet", u0, 0.33, 1.502, u1, 0.35, 2.298, 0.002);
-    b.box("steel", u0 + 0.02, 0.35, 1.52, u1 - 0.02, 0.37, 1.532, 0.004);
+    b.box("oak", u0, 0.33, 1.502, u1, 0.35, 2.298, 0.002, "z");
+    b.box("plinth", u0, 0.35, 1.5, u1, 0.355, 1.513);
     b.box("glow", u0 + 0.02, 0.05, 1.495, u1 - 0.02, 0.07, 1.5);
   }
   b.box("paint", l, 0, 2.3, r, 0.35, ROOM_H);
+  // Two soft pools of task lighting, part of the room's existing lamp pass.
+  for (const u of [-0.23 * w, 0.23 * w]) b.lamp(u, 0.24, 1.46, 0.28, room, true, true);
   // Things on the worktop.
-  b.box("oak", sink + 0.4, 0.04, TOP, sink + 0.78, 0.07, TOP + 0.28, 0.01);
-  b.box("oak", sink + 0.36, 0.08, TOP, sink + 0.66, 0.3, TOP + 0.02, 0.006);
+  if (sink + 0.78 < (hob === null ? r : hob - 0.3)) {
+    b.box("oak", sink + 0.4, 0.04, TOP, sink + 0.78, 0.07, TOP + 0.28, 0.01);
+    b.box("oak", sink + 0.36, 0.08, TOP, sink + 0.66, 0.3, TOP + 0.02, 0.006);
+  }
   b.piece("potted_plant_04", l + 0.15, 0.15, TOP, 0, 1);
   b.lathe("ceramic", r - 0.16, 0.15, TOP, [[0, 0], [0.07, 0], [0.075, 0.12], [0.07, 0.16], [0.0, 0.17]], 24);
   b.cyl("black", r - 0.16, 0.15, TOP + 0.16, TOP + 0.18, 0.02);
@@ -783,8 +761,9 @@ function basin(b: Builder, w: number, d: number) {
   b.cyl("chrome", 0, 0.04, 0.82, 1.08, 0.016);
   b.box("chrome", -0.012, 0.04, 1.06, 0.012, 0.17, 1.075, 0.006);
   b.box("chrome", -0.006, 0.06, 1.075, 0.006, 0.08, 1.12, 0.003);
-  b.box("mirror", l + 0.02, 0, 1.15, r - 0.02, 0.02, 1.9, 0.01);
-  b.box("glow", l + 0.04, 0.02, 1.16, r - 0.04, 0.026, 1.175);
+  const radius = Math.min(w / 2 - 0.035, 0.39);
+  b.disc("glow", 0, 0.035, 1.57, radius + 0.016, 0.022);
+  b.disc("mirror", 0, 0.052, 1.57, radius);
   b.piece("ceramic_vase_04", r - 0.07, 0.07, 0.82, 0, 0.35);
 }
 
@@ -825,7 +804,7 @@ function curtains(b: Builder, apt: Apartment, walls: Wall[]) {
 
 /** Ceiling, lights in it (a pendant over tables, flush drums elsewhere), and
  *  the lamps for the lighting. */
-function ceilings(b: Builder, apt: Apartment, items: Item[], walk: boolean) {
+function ceilings(b: Builder, apt: Apartment, items: Item[]) {
   b.plan();
   apt.rooms.forEach((room, i) => {
     if (room.kind === "balcony") return;
@@ -834,17 +813,15 @@ function ceilings(b: Builder, apt: Apartment, items: Item[], walk: boolean) {
     const table = items.find((it) => it.kind === "dining" && roomOf(apt, ...itemPoint(it, 0, it.d / 2)) === i);
     const windowless = room.kind === "hall" || room.kind === "bathroom";
     const power = Math.min(2.6, 0.9 + area * 0.09);
-    if (walk) for (const [x0, y0, x1, y1] of room.rects) b.box("ceiling", x0, y0, ROOM_H, x1, y1, ROOM_H + 0.06);
+    for (const [x0, y0, x1, y1] of room.rects) b.box("ceiling", x0, y0, ROOM_H, x1, y1, ROOM_H + 0.06);
     if (table) {
       const [tx, ty] = itemPoint(table, 0, table.d / 2);
-      if (walk) {
-        b.item({ at: [tx, ty], facing: "N" });
-        b.piece("modern_ceiling_lamp_01", 0, 0, ROOM_H - 0.952, 0, 1);
-        b.plan();
-      }
+      b.item({ at: [tx, ty], facing: "N" });
+      b.piece("modern_ceiling_lamp_01", 0, 0, ROOM_H - 0.952, 0, 1);
+      b.plan();
       b.lamp(tx, ty, ROOM_H - 0.85, power * 0.7, i);
     }
-    if (walk && (!table || Math.hypot(tx(table) - cx, ty(table) - cy) > 1.2)) {
+    if (!table || Math.hypot(tx(table) - cx, ty(table) - cy) > 1.2) {
       b.cyl("ceiling", cx, cy, ROOM_H - 0.07, ROOM_H, 0.2, 0.2, 40);
       b.cyl("glow", cx, cy, ROOM_H - 0.072, ROOM_H - 0.07, 0.18, 0.18, 40);
     }
@@ -867,17 +844,20 @@ function floors(b: Builder, apt: Apartment) {
 
 // ----------------------------------------------------------------- entry --
 
-export interface BuiltInterior extends InteriorGeometry { windows: WindowLight[] }
+export interface BuiltInterior extends InteriorGeometry { windows: WindowLight[]; ceiling: InteriorGeometry }
 
-/** The apartment's walls, doors, windows and furniture at full height, and
- *  with `walk` the ceiling and its lights. */
-export function buildInterior(catalog: Catalog, apt: Apartment, top: number, walk: boolean): BuiltInterior {
+/** The ceiling is a separate layer so entering a room reuses the whole furnished plan. */
+export function buildInterior(catalog: Catalog, apt: Apartment, top: number): BuiltInterior {
   const { walls, doors, items } = interiorOf(catalog, apt);
   const b = new Builder(top);
   floors(b, apt);
   shell(b, apt, walls, doors);
-  furnish(b, apt, items, walls);
+  furnish(b, apt, items);
   curtains(b, apt, walls);
-  ceilings(b, apt, items, walk);
-  return { ...b.result(), windows: windowsOf(apt, walls, top) };
+  const overhead = new Builder(top);
+  ceilings(overhead, apt, items);
+  const ceiling = overhead.result();
+  b.lamps.push(...ceiling.lamps);
+  b.kit.push(...ceiling.kit);
+  return { ...b.result(), ceiling, windows: windowsOf(apt, walls, top) };
 }

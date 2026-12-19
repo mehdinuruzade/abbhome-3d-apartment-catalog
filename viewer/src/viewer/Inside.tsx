@@ -1,13 +1,13 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ContactShadows, Html, Line } from "@react-three/drei";
+import { Html, Line } from "@react-three/drei";
 import { useThree, type ThreeEvent } from "@react-three/fiber";
 import {
-  type Camera, type Group, type Material, Mesh, MeshBasicMaterial, Plane, PlaneGeometry, PMREMGenerator, Scene, type Texture,
+  CanvasTexture, type Camera, type Group, type Object3D, type Material, Mesh, MeshBasicMaterial, Plane, PlaneGeometry, PMREMGenerator, Scene, type Texture,
   Vector3, WebGLRenderTarget, type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { cellsOf, roomAnchor, type Catalog } from "../catalog/catalog";
-import { interiorOf, itemRect, type Rect } from "../catalog/interior";
+import { interiorOf, itemPoint, itemRect, type Point, type Rect } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
 import { roomName, useT } from "../i18n";
 import { toWorld } from "./coords";
@@ -15,6 +15,7 @@ import { outlineRects } from "./geometry";
 import { balconyOf, type Finish, type InsideMode } from "./shared";
 import { buildInterior, FLOOR_MATS, ROOM_H, type BuiltInterior } from "./interiorBuild";
 import { makeInteriorMaterials, SEE_THROUGH, type IMat } from "./interiorMaterials";
+import { LOW_POWER } from "./assets";
 import { FurnitureKit, KIT_URL } from "./FurnitureKit";
 import { useGLTF } from "./gltf";
 import { Boundary } from "../ui/Boundary";
@@ -31,10 +32,11 @@ export type { InsideMode };
 
 export { ROOM_H };     // floor to ceiling, 2.75 m
 export const EYE = 1.6;
+export const FLOOR_OFFSET = 0.03;
 
 /** The apartment's floor surface, building z: just over the floor's base. */
 export function floorTop(catalog: Catalog, apt: Apartment) {
-  return (catalog.floors.find((f) => f.floor === apt.floor)?.z[0] ?? 0) + 0.03;
+  return (catalog.floors.find((f) => f.floor === apt.floor)?.z[0] ?? 0) + FLOOR_OFFSET;
 }
 
 export function aptBounds(catalog: Catalog, apt: Apartment): Rect {
@@ -66,14 +68,13 @@ export function doorways(catalog: Catalog, apt: Apartment) {
   });
 }
 
-/** Where to stand in a room and which way to look (plan direction): back from
- *  the nearest window looking at it (on the balcony: at the railing), or in
- *  the doorway looking in when the room has none. */
+/** Compose a diagonal view of the main furniture where possible. Balconies
+ *  keep their perpendicular outward view for comparisons between floors. */
 export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [number, number]; dir: [number, number] } {
   const room = apt.rooms[i];
   const R = mainRect(room.rects);
   const [ax, ay] = roomAnchor(room);
-  const { walls } = interiorOf(catalog, apt);
+  const { walls, items, doors } = interiorOf(catalog, apt);
   const wanted = room.kind === "balcony" ? ["railing"] : ["window", "glazing"];
   const openings = walls.filter((w) => wanted.includes(w.kind))
     .map((w) => [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2] as [number, number])
@@ -84,6 +85,32 @@ export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [n
   };
   const clamp = ([x, y]: [number, number]): [number, number] =>
     [Math.min(R[2] - 0.45, Math.max(R[0] + 0.45, x)), Math.min(R[3] - 0.45, Math.max(R[1] + 0.45, y))];
+  const feature = { bedroom: "bed", living: "sofa", kitchen: "kitchen", bathroom: "basin", hall: null, balcony: null }[room.kind];
+  const focal = items.find((it) => it.kind === feature && contains(R, ...itemPoint(it, 0, it.d / 2)));
+  if (focal) {
+    const [mx, my] = itemPoint(focal, 0, focal.d * 0.6);
+    const [nx, ny] = itemPoint(focal, 0, 1);
+    const target: Point = [mx * 0.72 + ax * 0.28, my * 0.72 + ay * 0.28];
+    const obstacles = items.filter((it) => it.kind !== "rug").map((it) => itemRect(it));
+    // Open door leaves are obstacles too, especially at the end of a corridor.
+    const tall = doors.map(({ hinge: [x, y], swing: [dx, dy], width }): Rect =>
+      [Math.min(x, x + dx * width), Math.min(y, y + dy * width), Math.max(x, x + dx * width), Math.max(y, y + dy * width)]);
+    for (const it of items) if (["wardrobe", "fridge", "hall_storage", "shower"].includes(it.kind)) tall.push(itemRect(it));
+    let best = -Infinity, eye: Point | undefined;
+    for (let u = 0; u <= 8; u++) for (let v = 0; v <= 8; v++) {
+      const x = R[0] + 0.42 + (R[2] - R[0] - 0.84) * u / 8;
+      const y = R[1] + 0.42 + (R[3] - R[1] - 0.84) * v / 8;
+      if (obstacles.some((r) => contains(r, x, y, 0.19))) continue;
+      const dx = target[0] - x, dy = target[1] - y;
+      if (tall.some((r) => [0, 0.12, 0.25, 0.45, 0.65].some((t) => contains(r, x + dx * t, y + dy * t, 0.2)))) continue;
+      // Pull back for scale, favour the front of the piece and daylight ahead.
+      const depth = (x - mx) * (nx - focal.at[0]) + (y - my) * (ny - focal.at[1]);
+      const light = openings.length ? Math.min(...openings.map(([wx, wy]) => Math.hypot(x - wx, y - wy))) : 0;
+      const score = Math.hypot(dx, dy) + 0.55 * depth + 0.22 * light;
+      if (score > best) { best = score; eye = [x, y]; }
+    }
+    if (eye) return { eye, dir: unit(target[0] - eye[0], target[1] - eye[1]) };
+  }
   if (openings.length) {
     const [mx, my] = openings.sort((p, q) => Math.hypot(p[0] - ax, p[1] - ay) - Math.hypot(q[0] - ax, q[1] - ay))[0];
     // Look square out of the window rather than at a slant.
@@ -121,6 +148,42 @@ function clear(catalog: Catalog, apt: Apartment, R: Rect, p: [number, number]): 
   return p;
 }
 
+// Hide markers that would be cut in half by the edge of the viewport.
+const doorPosition = new Vector3();
+function projectDoor(object: Object3D, camera: Camera, { width, height }: { width: number; height: number }): [number, number] {
+  doorPosition.setFromMatrixPosition(object.matrixWorld).project(camera);
+  const x = width * (1 + doorPosition.x) / 2, y = height * (1 - doorPosition.y) / 2;
+  return x < 62 || x > width - 62 || y < 24 || y > height - 24 ? [-200, -200] : [x, y];
+}
+
+/** Bake soft contact under furniture once, in plan metres. This keeps the
+ *  shadow on the rugs too, without rendering the full site into a depth map. */
+function floorShadows(catalog: Catalog, apt: Apartment) {
+  const [x0, y0, x1, y1] = aptBounds(catalog, apt);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = LOW_POWER ? 384 : 512;
+  const g = canvas.getContext("2d")!;
+  const sx = canvas.width / (x1 - x0), sy = canvas.height / (y1 - y0);
+  g.setTransform(sx, 0, 0, -sy, -x0 * sx, y1 * sy);
+  g.fillStyle = "#20180f";
+  for (const item of interiorOf(catalog, apt).items) {
+    if (item.kind === "rug") continue;
+    const open = ["coffee_table", "desk", "dining", "chair", "bistro"].includes(item.kind);
+    const [a, b, c, d] = itemRect(item);
+    for (let i = 0; i < 10; i++) {
+      const pad = i * 0.04 - (open ? 0.17 : 0.11);
+      const w = c - a + pad * 2, h = d - b + pad * 2;
+      if (Math.min(w, h) <= 0) continue;
+      g.globalAlpha = (open ? 0.032 : 0.073) * (1 - i / 10);
+      g.beginPath();
+      if (g.roundRect) g.roundRect(a - pad, b - pad, w, h, 0.12 + i * 0.015);
+      else g.rect(a - pad, b - pad, w, h);
+      g.fill();
+    }
+  }
+  return new CanvasTexture(canvas);
+}
+
 interface Props {
   catalog: Catalog;
   apt: Apartment;
@@ -130,11 +193,12 @@ interface Props {
   /** Stand in a room (a click on its floor, its label or a doorway marker). */
   onRoom: (room: number) => void;
   /** Built but not shown yet: its pictures go to the graphics card and its
-   *  shaders compile a little at a time, then `onReady` (with `walk`: built
-   *  for standing in a room, else for the dollhouse). Shown later by the same
-   *  element, so the step inside costs no freeze. */
+   *  shaders compile a little at a time, then `onReady` signals
+   *  the floor preview or requested room can be shown. */
   hidden?: boolean;
-  onReady?: (walk: boolean) => void;
+  /** The floor owns its own picking, labels and slab during a preview. */
+  preview?: boolean;
+  onReady?: () => void;
   /** The building's meshes that get cut open while inside (their materials' cut
    *  shaders are compiled ahead too). */
   cut?: (mesh: Mesh) => boolean;
@@ -144,24 +208,17 @@ interface Props {
  *  (interiorMaterials.ts), lit by its windows and lamps (roomLight.ts); a
  *  ceiling when stood in, labels on the floors in the dollhouse, and doorway
  *  markers to the next rooms. */
-export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hidden = false, onReady, cut }: Props) {
+export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hidden = false, preview = false, onReady, cut }: Props) {
   const t = useT();
   const top = floorTop(catalog, apt);
   const walk = mode !== "dollhouse";
   const here = typeof mode === "number" ? mode : mode === "balcony" ? balconyOf(apt) : -1;
 
-  // Both builds (seen from above, and stood in, with ceilings) are kept once made: stepping
-  // between a room and the dollhouse doesn't build either again.
-  const builds = useRef(new Map<boolean, BuiltInterior>());
-  const built = useMemo(() => {
-    let b = builds.current.get(walk);
-    if (!b) builds.current.set(walk, (b = buildInterior(catalog, apt, top, walk)));
-    return b;
-  }, [catalog, apt, top, walk]);
+  const built = useMemo(() => buildInterior(catalog, apt, top), [catalog, apt, top]);
   useEffect(() => () => {
-    builds.current.forEach((b) => b.geoms.forEach((g) => g.dispose()));
-    builds.current.clear();
-  }, [catalog, apt, top]);
+    built.geoms.forEach((g) => g.dispose());
+    built.ceiling.geoms.forEach((g) => g.dispose());
+  }, [built]);
   // Reflections of a plain white room rather than the sky, which would tint every gloss blue indoors.
   const gl = useThree((s) => s.gl);
   const env = useMemo(() => roomEnvironment(gl), [gl]);
@@ -196,7 +253,8 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hid
     catalog.apartments.filter((a) => a.tower === apt.tower && a.floor === apt.floor && a.id !== apt.id)
       .map((a) => cellsOf(catalog, a).map((c) => c.rect)), top - 0.01), [catalog, apt, top]);
   const [bx0, by0, bx1, by1] = aptBounds(catalog, apt);
-  const shadowAt = toWorld((bx0 + bx1) / 2, (by0 + by1) / 2, top + 0.016);
+  const shadows = useMemo(() => floorShadows(catalog, apt), [catalog, apt]);
+  useEffect(() => () => shadows.dispose(), [shadows]);
   const doors = useMemo(() => doorways(catalog, apt), [catalog, apt]);
 
   // Hidden: get everything onto the graphics card in small steps, then say so.
@@ -213,9 +271,9 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hid
     if (!hidden) return;
     let live = true;
     // The furniture arrives on its own; past a few seconds, go on without waiting for it.
-    const wait = kitIn ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, 6000));
+    const wait = kitIn ? Promise.resolve() : new Promise<void>((r) => setTimeout(r, 2200));
     wait.then(() => (live ? warmUp(gl, camera, scene, root.current, () => live, cutRef.current, walk) : undefined)).then(() => {
-      if (live) ready.current?.(walk);
+      if (live) ready.current?.();
     });
     return () => { live = false; };
   }, [hidden, kitIn, built, materials, gl, camera, scene, walk]);
@@ -226,18 +284,23 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hid
         {[...built.geoms.entries()].map(([mat, geometry]) => (
           <mesh key={`${mat}-${geometry.uuid}`} geometry={geometry} material={materials[mat]}
             castShadow={!SEE_THROUGH.has(mat) && !FLOOR_MATS.has(mat)} receiveShadow
-            onClick={FLOOR_MATS.has(mat) && !hidden ? onFloor : undefined} />
+            onClick={FLOOR_MATS.has(mat) && !hidden && !preview ? onFloor : undefined} />
         ))}
+        <group visible={walk}>
+          {[...built.ceiling.geoms.entries()].map(([mat, geometry]) => (
+            <mesh key={mat} geometry={geometry} material={materials[mat]} receiveShadow />
+          ))}
+        </group>
         <Suspense fallback={null}>
           <Boundary retries={2} fallback={() => null} onRetry={() => useGLTF.clear(KIT_URL())}>
             <Suspense fallback={null}>
-              <FurnitureKit placements={built.kit} envIntensity={envIntensity} own={materials} env={env} night={night} />
+              <FurnitureKit placements={built.kit} walk={walk} envIntensity={envIntensity} own={materials} env={env} night={night} />
               <Mounted onMount={kitArrived} />
             </Suspense>
           </Boundary>
         </Suspense>
       </group>
-      {!hidden && !walk && (
+      {!hidden && !preview && !walk && (
         <>
           <mesh position={[(tower.rect[0] + tower.rect[2]) / 2, (tower.rect[1] + tower.rect[3]) / 2, top - 0.2]} receiveShadow>
             <boxGeometry args={[tower.rect[2] - tower.rect[0] + 0.3, tower.rect[3] - tower.rect[1] + 0.3, 0.36]} />
@@ -259,19 +322,18 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hid
       {!hidden && walk && doors.filter((d) => d.rooms.includes(here) && d.rooms.every((r) => r >= 0)).map((d, k) => {
         const to = d.rooms[0] === here ? d.rooms[1] : d.rooms[0];
         return (
-          <Html key={k} position={[d.mid[0], d.mid[1], top + 1.0]} center zIndexRange={[20, 0]}>
+          <Html key={k} calculatePosition={projectDoor} position={[d.mid[0], d.mid[1], top + 1.0]} center zIndexRange={[20, 0]}>
             <button className="door-marker" onClick={() => onRoom(to)} aria-label={`${t.goTo} ${roomName(apt.rooms[to], t)}`}>
               <span aria-hidden="true">→</span> {roomName(apt.rooms[to], t)}
             </button>
           </Html>
         );
       })}
-      {/* Soft shadows under the furniture, drawn once; the group undoes the building rotation. */}
       {!hidden && (
-        <group rotation={[Math.PI / 2, 0, 0]}>
-          <ContactShadows key={`${apt.id}-${walk}`} frames={1} position={shadowAt.toArray()} scale={[bx1 - bx0 + 1, by1 - by0 + 1]}
-            resolution={1024} far={0.9} blur={1.6} opacity={0.55} color="#2a2219" />
-        </group>
+        <mesh position={[(bx0 + bx1) / 2, (by0 + by1) / 2, top + 0.018]}>
+          <planeGeometry args={[bx1 - bx0, by1 - by0]} />
+          <meshBasicMaterial transparent depthWrite={false} toneMapped={false} map={shadows} />
+        </mesh>
       )}
     </>
   );
@@ -299,7 +361,7 @@ CLIP.frustumCulled = false;
 const CLIP_SCENE = new Scene().add(CLIP);
 
 /** Gets a hidden group ready to show without a stall: its pictures uploaded
- *  one per idle moment (each waits for its file), then its shaders compiled a
+ *  in short idle batches, then its shaders compiled a
  *  few per idle moment, then a wait (without blocking) for the driver to finish
  *  linking them. The first frame that shows it then has nothing left to do. */
 async function warmUp(gl: WebGLRenderer, camera: Camera, scene: Scene, root: Group, live: () => boolean,
@@ -315,16 +377,23 @@ async function warmUp(gl: WebGLRenderer, camera: Camera, scene: Scene, root: Gro
       if (t?.isTexture) textures.add(t);
     }
   }
-  for (const t of textures) {
-    // Its picture may still be on its way: look again at each idle moment, for up to 8 s.
-    for (let n = 0; n < 60 && !t.image; n++) {
-      await new Promise((r) => setTimeout(r, 130));
-      if (!live()) return;
-    }
-    await idle();
+  // Share one deadline across files. A delayed map must not hold up all
+  // the decoded textures, or add a separate timeout per material.
+  const until = performance.now() + 1800;
+  while (textures.size && performance.now() < until) {
+    const deadline = await idle();
     if (!live()) return;
-    if (t.image) gl.initTexture(t);
+    const start = performance.now();
+    let uploaded = 0;
+    for (const t of textures) {
+      if (!t.image) continue;
+      gl.initTexture(t);
+      textures.delete(t);
+      if (++uploaded >= 6 || performance.now() - start >= 5 || (deadline && deadline.timeRemaining() < 2)) break;
+    }
+    if (!uploaded) await new Promise((r) => setTimeout(r, 40));
   }
+  if (!live()) return;
   // Shaders: the program a material gets depends on the clipping planes of the
   // last thing drawn, so start each batch from none (an empty scene, drawn off screen).
   RESET ??= new WebGLRenderTarget(1, 1);
@@ -339,8 +408,9 @@ async function warmUp(gl: WebGLRenderer, camera: Camera, scene: Scene, root: Gro
     const deadline = await idle();
     if (!live()) return;
     reset();
+    const start = performance.now();
     do gl.compile(list[i++], camera, scene);
-    while (i < list.length && deadline !== null && deadline.timeRemaining() > 6);
+    while (i < list.length && performance.now() - start < 5 && (!deadline || deadline.timeRemaining() > 3));
   }
   // The tower's materials as they are drawn while inside: cut at the floor
   // (the dollhouse; one plane), or round the apartment (standing in it; six, intersected).
@@ -363,8 +433,9 @@ async function warmUp(gl: WebGLRenderer, camera: Camera, scene: Scene, root: Gro
       const deadline = await idle();
       if (!live()) return;
       set();
+      const start = performance.now();
       do gl.compile(meshesCut[i++], camera, scene);
-      while (i < meshesCut.length && deadline !== null && deadline.timeRemaining() > 6);
+      while (i < meshesCut.length && performance.now() - start < 5 && (!deadline || deadline.timeRemaining() > 3));
     }
   }
   if (!live()) return;

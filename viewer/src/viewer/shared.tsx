@@ -50,7 +50,7 @@ export type Finish = "light" | "dark";
 
 /** Floor colours of the dark package (the light one is ROOM_FILL): walnut, slate, dark ceramic. */
 export const DARK_FLOORS: Record<RoomKind, string> = {
-  living: "#7a5a3f", bedroom: "#83634a", hall: "#6e523b", kitchen: "#5f5c57", bathroom: "#6b7073", balcony: "#8a7a62",
+  living: "#7a5a3f", bedroom: "#83634a", hall: "#5f5c57", kitchen: "#7a5a3f", bathroom: "#6b7073", balcony: "#8a7a62",
 };
 
 export const LANDMARK_COLOUR: Record<LandmarkKind, string> = {

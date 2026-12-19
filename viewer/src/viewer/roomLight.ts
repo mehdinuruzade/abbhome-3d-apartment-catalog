@@ -138,7 +138,7 @@ const APPLY = /* glsl */ `
 
 /** Lights a material by the room it faces (see above); `extra` runs after
  *  the colour is read (surface detail), with st, the surface's metres. */
-export function roomLit<T extends MeshStandardMaterial>(m: T, key: string, extra?: string): T {
+export function roomLit<T extends MeshStandardMaterial>(m: T, extra?: string): T {
   const prior = m.onBeforeCompile;
   m.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms, renderer) => {
     prior?.call(m, shader, renderer);
@@ -153,7 +153,9 @@ export function roomLit<T extends MeshStandardMaterial>(m: T, key: string, extra
         ${extra}`);
     }
   };
-  m.customProgramCacheKey = () => `room-${key}`;
+  // Three already keys the program by lights, instancing, map types and
+  // material features. Only the injected code distinguishes these variants.
+  m.customProgramCacheKey = () => `room-${extra ?? ""}`;
   return m;
 }
 
