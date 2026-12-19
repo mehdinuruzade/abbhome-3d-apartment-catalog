@@ -924,8 +924,11 @@ function dollhouseView(catalog: Catalog, apt: Apartment, portrait: boolean): Vie
   const [x0, y0, x1, y1] = aptBounds(catalog, apt);
   const s = catalog.towerById.get(apt.tower)?.turn ? -1 : 1;
   const studio = apt.rooms.find((r) => r.kitchenette);
-  const side = portrait && studio && x1 - x0 > y1 - y0;
-  const direction = side ? toWorld(studio.rects[0][0] === x0 ? -0.28 : 0.28, s * 0.06, 1)
+  // On wider screens look across the partition towards the worktop.
+  // From the other side the near exterior wall obscures the kitchen.
+  const side = studio && x1 - x0 > y1 - y0;
+  const direction = side && portrait ? toWorld(studio.rects[0][0] === x0 ? -0.28 : 0.28, s * 0.06, 1)
+    : side ? toWorld(-0.05 * s, 0.23 * s, 1)
     : studio ? toWorld(0.075 * s, -0.3 * s, 1) : toWorld(0.22 * s, -0.43 * s, 0.93);
   const length = Math.hypot(direction.x, direction.z);
   return {

@@ -84,6 +84,15 @@ export async function checkInteriors(base = "/") {
         x + dx * ahead > a - pad && x + dx * ahead < c + pad && y + dy * ahead > b - pad && y + dy * ahead < d + pad;
       if (!Number.isFinite(x + y + dx + dy) || Math.abs(Math.hypot(dx, dy) - 1) > 1e-4 ||
           !room.rects.some((rect) => hit(rect))) issues.push(`${label} invalid camera`);
+      const studio = room.kind === "hall" && room.rects.length === 1 &&
+        edges.find((d) => d.rooms.includes(i) && d.rooms.some((j) => apt.rooms[j]?.kitchenette));
+      if (studio) {
+        if (sweeps.some((r) => hit(r, 0.1))) issues.push(`${label} starts in a door swing`);
+        const distance = Math.hypot(studio.mid[0] - x, studio.mid[1] - y);
+        if (Math.hypot(x + dx * distance - studio.mid[0], y + dy * distance - studio.mid[1]) > 0.1) {
+          issues.push(`${label} studio doorway out of view`);
+        }
+      }
       if (leaves.some((leaf) => hit(leaf, 0.13))) issues.push(`${label} camera at open door`);
       for (const item of furniture) {
         const rect = itemRect(item);

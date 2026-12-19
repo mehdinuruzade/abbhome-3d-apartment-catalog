@@ -166,7 +166,7 @@ function basicParts({ kind, w, d }: Item, h: number): Part[] {
       ];
     }
     case "nightstand": return [["wood", l, 0, 0, r, d, 0.5]];
-    case "wardrobe": case "hall_storage": return [["woodLight", l, 0, 0, r, d, full ? 2.2 : WALL_H]];
+    case "wardrobe": case "hall_storage": return [["woodLight", l, 0, 0, r, d, d < 0.5 ? 0.89 : full ? 2.2 : WALL_H]];
     case "desk": return [["woodLight", l, 0, 0.71, r, d, 0.75], ["woodLight", l, 0, 0, l + 0.04, d, 0.71], ["woodLight", r - 0.04, 0, 0, r, d, 0.71]];
     case "chair": return chairParts(0, 0, d, false);
     case "sofa": case "armchair": {

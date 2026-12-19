@@ -74,6 +74,8 @@ Open [A-99 on floor 12](http://localhost:5173/?tower=A&floor=12&apt=A-F12-2A). T
 
 The furniture, finishes, door positions, window openings and views are illustrative. In [1A](http://localhost:5173/?apt=B-F12-1A&inside=dollhouse), [1B](http://localhost:5173/?apt=B-F12-1B&inside=dollhouse), [1C](http://localhost:5173/?apt=C-F12-1C&inside=dollhouse) and [1D](http://localhost:5173/?apt=B-F12-1D&inside=dollhouse), the kitchen shares the living room and the original kitchen becomes a private bedroom. These are proposed layouts. The listed one-room category and apartment and balcony totals stay unchanged. The room sizes divide the remaining area in proportion to the demo plan. In 1C the bedroom opens off the living area. The other three have separate hall access.
 
+For [B-406](http://localhost:5173/?apt=B-F04-1D&inside=0), start in the hall and follow the living room marker. Check the [hall on mobile](demo/b406-hall.jpg), [combined kitchen and lounge](demo/b406-living.jpg) and [furnished plan](../renders/plans/unit-1D.png). The low console keeps the path between the entry and bedroom clear.
+
 The original rooms remain in `data/typical_floor_plan.json`. The exporter uses `demo_rooms` where present, including mirrored types. Ask the vendor to confirm partitions, plumbing, ventilation and areas before presenting a conversion as an available build option. To refresh plans after a layout change, run these commands from the project root with Blender on the path.
 
 ```sh

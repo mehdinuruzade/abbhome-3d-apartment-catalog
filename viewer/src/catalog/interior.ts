@@ -712,11 +712,16 @@ class Layout {
     const [W, H] = [R[2] - R[0], R[3] - R[1]];
     for (const side of this.sidesBySolid(R)) {
       const across = along(side) ? H : W;
-      const d = across >= 1.6 ? 0.6 : across >= 1.25 ? 0.35 : 0;
+      // Keep the turn past the open front door clear. A low console also
+      // preserves the sightline between the two room doors facing the entry.
+      const entry = this.doors[0];
+      const opposite = entry && this.onEdge(entry, R) && entry.side === OPPOSITE[side];
+      const clearance = across - (opposite ? entry.to - entry.from + 0.1 : 0);
+      const d = clearance >= 1.6 ? 0.6 : clearance >= 1.25 ? 0.35 : 0;
       const run = this.longestRun(R, side, true);
       if (!d || run < 0.9) continue;
       const item = this.against(R, side, "hall_storage", Math.min(d > 0.5 ? 2.0 : 1.2, run), d,
-        { tall: true, align: ["start", "end"], clear: 0.7 });
+        { tall: true, align: opposite ? ["centre"] : ["start", "end"], clear: 0.7 });
       if (item) { this.add(item, 0.7); break; }
     }
   }

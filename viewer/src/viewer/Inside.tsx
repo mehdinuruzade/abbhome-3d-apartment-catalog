@@ -64,7 +64,7 @@ export function doorways(catalog: Catalog, apt: Apartment) {
     const horizontal = Math.abs(d.a[1] - d.b[1]) < 1e-3;
     const n: [number, number] = horizontal ? [0, 1] : [1, 0];
     const rooms = [roomAt(apt, mid[0] + n[0] * 0.3, mid[1] + n[1] * 0.3), roomAt(apt, mid[0] - n[0] * 0.3, mid[1] - n[1] * 0.3)];
-    return { mid, rooms };
+    return { mid, rooms, door: d };
   });
 }
 
@@ -125,6 +125,24 @@ export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [n
     const dir: [number, number] = Math.abs(raw[0]) > Math.abs(raw[1]) ? [Math.sign(raw[0]), 0] : [0, Math.sign(raw[1])];
     const back = room.kind === "balcony" ? 0.35 : Math.min(1.4, 0.45 * Math.hypot(mx - ax, my - ay) + 0.5);
     return { eye: clear(catalog, apt, R, clamp([ax - dir[0] * back, ay - dir[1] * back])), dir };
+  }
+  // In a straight entry hall, start just inside the front door facing
+  // the studio. Looking from the far end puts the viewer behind the leaf.
+  if (room.kind === "hall" && room.rects.length === 1) {
+    const links = doorways(catalog, apt).filter((d) => d.rooms.includes(i));
+    const entry = links.find((d) => d.rooms.includes(-1));
+    const studio = links.find((d) => d.rooms.some((j) => apt.rooms[j]?.kitchenette));
+    if (entry && studio) {
+      // Step beyond the latch so the door can close behind the viewer.
+      const { a, b, hinge, width } = entry.door;
+      const latch = hinge === a ? b : a;
+      const step = 0.35 / width;
+      const eye = clear(catalog, apt, R, clamp([
+        latch[0] + (latch[0] - hinge[0]) * step,
+        latch[1] + (latch[1] - hinge[1]) * step,
+      ]));
+      return { eye, dir: unit(studio.mid[0] - eye[0], studio.mid[1] - eye[1]) };
+    }
   }
   // No window: stand at the end of the room nearest its door and look down its length.
   const alongX = R[2] - R[0] >= R[3] - R[1];
