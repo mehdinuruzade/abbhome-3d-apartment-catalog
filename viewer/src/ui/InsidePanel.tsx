@@ -33,7 +33,9 @@ export function InsideControls({ apt, balconies, onBalconyChange, night, toggleN
       <span className="bar-divider" aria-hidden="true" />
       {mode === "balcony" ? (
         <>
-          <button onClick={toggleNight}>{night ? t.toDay : t.toNight}</button>
+          <button className="balcony-light" onClick={toggleNight} aria-label={night ? t.toDay : t.toNight}>
+            <span>{night ? t.toDay : t.toNight}</span><span>{night ? t.day : t.night}</span>
+          </button>
           <button onClick={onReset}>{t.reset}</button>
         </>
       ) : (
@@ -56,7 +58,7 @@ export function MiniPlan({ catalog, apt, mode, finish, onRoom, marker }: {
   marker: RefObject<SVGGElement>;
 }) {
   const t = useT();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => matchMedia("(max-width: 719px)").matches);
   const rects = cellsOf(catalog, apt).map((c) => c.rect);
   const x0 = Math.min(...rects.map((r) => r[0])) - 0.4, x1 = Math.max(...rects.map((r) => r[2])) + 0.4;
   const y0 = Math.min(...rects.map((r) => r[1])) - 0.4, y1 = Math.max(...rects.map((r) => r[3])) + 0.4;

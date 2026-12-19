@@ -47,7 +47,7 @@ const en = {
   hintComplex: "Drag to orbit · scroll to zoom · click a tower",
   hintTower: "Click an apartment · double-click opens its floor · arrow keys step floors",
   hintFloor: "Click an apartment to see its plan · ↑ ↓ change floor",
-  touchHint: "Tap a tower or apartment to preview it, tap again to open. One finger turns the view, two move and zoom.",
+  touchHint: "Tap a tower to explore. Drag to rotate or pinch to zoom.",
   gotIt: "Got it",
 
   // Camera
@@ -364,7 +364,7 @@ const az: Strings = {
   hintComplex: "Fırlatmaq üçün sürüşdürün · böyütmək üçün təkəri çevirin · bloka klikləyin",
   hintTower: "Mənzilə klikləyin · iki klik mərtəbəni açır · ox düymələri mərtəbəni dəyişir",
   hintFloor: "Planı görmək üçün mənzilə klikləyin · ↑ ↓ mərtəbəni dəyişir",
-  touchHint: "Baxmaq üçün bloka və ya mənzilə bir dəfə, açmaq üçün yenə toxunun. Bir barmaq fırladır, iki barmaq sürüşdürür və böyüdür.",
+  touchHint: "Bloka toxunun. Bir barmaqla fırladın, iki barmaqla böyüdün.",
   gotIt: "Aydındır",
 
   camera: "Kamera",
@@ -665,7 +665,7 @@ const ru: Strings = {
   hintComplex: "Перетащите, чтобы повернуть · колесо — масштаб · нажмите на корпус",
   hintTower: "Нажмите на квартиру · двойной клик открывает этаж · стрелки меняют этаж",
   hintFloor: "Нажмите на квартиру, чтобы увидеть план · ↑ ↓ меняют этаж",
-  touchHint: "Коснитесь корпуса или квартиры, чтобы посмотреть, и ещё раз, чтобы открыть. Один палец поворачивает вид, два — сдвигают и масштабируют.",
+  touchHint: "Выберите корпус. Один палец поворачивает вид, два меняют масштаб.",
   gotIt: "Понятно",
 
   camera: "Камера",

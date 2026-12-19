@@ -571,6 +571,7 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
   const tileRef = useRef<InstancedMesh>(null!);
   const matchIds = useMemo(() => highlighted && new Set(highlighted.map((a) => a.id)), [highlighted]);
   const detailed = useReadablePlan();
+  const compact = useThree((s) => s.size.width < 720 || s.size.height <= 500);
   const top = plateZ + PLATE;
   const night = props.time === "night";
   const tileMaterial = useMemo(() => floorTileMaterial(!night), [night]);
@@ -644,7 +645,7 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
       <FloorInteriors catalog={catalog} tower={tower} floor={floor!} apartments={apartments} top={top} plate={PLATE}
         labels={detailed} night={props.time === "night"} />
       {apartments.map((apt) => {
-        const showRooms = apt.rooms.length > 0 && (detailed || apt.id === selected?.id || apt.id === hovered?.id);
+        const showRooms = apt.rooms.length > 0 && (detailed || (!compact && (apt.id === selected?.id || apt.id === hovered?.id)));
         return showRooms
           ? apt.rooms.map((room, i) => (
             <RoomLabel key={`${apt.id}-${i}`} room={room} z={top + 0.5}
@@ -741,7 +742,9 @@ function floorView(catalog: Catalog, id: string, plateZ: number): View {
   const t = catalog.towerById.get(id)!;
   const [x, y] = towerCentre(t);
   const s = t.turn ? -1 : 1;
-  return { target: toWorld(x, y, plateZ), direction: toWorld(0, -0.53 * s, 0.85).normalize(), radius: 22 };
+  // Allow for perspective at the near edge of the slab in portrait view.
+  return { target: toWorld(x, y, plateZ), direction: toWorld(0, -0.53 * s, 0.85).normalize(), radius: 22,
+    halfWidth: (t.rect[2] - t.rect[0]) * 0.59 };
 }
 
 /** An apartment's plan in floor view, from above and slightly in front of its tower. */
@@ -753,7 +756,7 @@ function apartmentPlanView(catalog: Catalog, apt: Apartment, plateZ: number): Vi
   return {
     target: toWorld((x0 + x1) / 2, (y0 + y1) / 2, plateZ),
     direction: toWorld(0, -0.34 * s, 0.94).normalize(),
-    radius: Math.max(5, Math.hypot(x1 - x0, y1 - y0) / 2 + 1),
+    radius: Math.max(5, Math.hypot(x1 - x0, y1 - y0) / 2 + 1), halfWidth: (x1 - x0) * 0.6 + 0.6,
   };
 }
 
@@ -849,12 +852,16 @@ function coveredBy(size: { width: number; height: number }, detailsOpen: boolean
     const el = root.querySelector(sel);
     if (!el || getComputedStyle(el).display === "none") continue;
     if (sel === ".details" && !detailsOpen) continue;
-    // On a phone the camera buttons form a thin vertical strip at the edge.
-    if (narrow && sel === ".camera-bar" && el.clientWidth < size.width * 0.2) continue;
+    // The camera buttons in a corner leave the centre of the model free.
+    if (sel === ".camera-bar" && !el.classList.contains("with-controls") && (narrow || size.height <= 500)) continue;
     const b = el.getBoundingClientRect();
     if (b.width === 0 || b.height === 0) continue;
     const x0 = b.left - box.left, x1 = b.right - box.left, y0 = b.top - box.top, y1 = b.bottom - box.top;
     const tall = b.height > box.height * 0.4, wide = b.width > box.width * 0.6;
+    if (sel === ".floors" && !narrow && size.height <= 500) {
+      out.right = Math.max(out.right, box.width - x0);
+      continue;
+    }
     if (tall && !wide) {
       // A column: the side it stands nearer to.
       if (x0 + x1 < box.width) out.left = Math.max(out.left, x1);
@@ -914,6 +921,7 @@ function dollhouseView(catalog: Catalog, apt: Apartment): View {
     target: toWorld((x0 + x1) / 2, (y0 + y1) / 2, floorTop(catalog, apt) + 0.8),
     direction: toWorld(0.25 * s, -0.62 * s, 0.85).normalize(),
     radius: Math.hypot(x1 - x0, y1 - y0) / 2 + 1,
+    halfWidth: ((x1 - x0) * 0.93 + (y1 - y0) * 0.375) * 0.56,
   };
 }
 
@@ -1006,8 +1014,11 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     const go = (view: View, smooth: boolean) => {
       const { position: p, offset } = frame(view, camera, size, detailsOpen, dom);
       const t = view.target;
-      c.setFocalOffset(offset[0], offset[1], 0, smooth);
-      c.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, smooth);
+      // An eye-level exit crosses solid walls on the way back to a cutaway.
+      // Snap back to the plan instead of flying through the building.
+      const animate = smooth && !(plateZ !== null && before?.inside != null && before.inside !== "dollhouse");
+      c.setFocalOffset(offset[0], offset[1], 0, animate);
+      c.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, animate);
     };
     const floorOrPlan = (z: number) => (focus ? apartmentPlanView(catalog, focus, z) : floorView(catalog, tower!, z));
     const outside = (apt: Apartment) =>

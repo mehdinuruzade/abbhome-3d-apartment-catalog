@@ -294,16 +294,16 @@ def srgb(r, g, b, a=1.0):
 
 
 MATERIALS = {
-    "stone": {"color": srgb(203, 194, 179), "roughness": 0.75},
+    "stone": {"color": srgb(239, 234, 224), "roughness": 0.75},
     "metal": {"color": srgb(70, 72, 76), "roughness": 0.45, "metallic": 0.5},
     "railing": {"color": srgb(70, 72, 76), "roughness": 0.45, "metallic": 0.5},
-    "frame": {"color": srgb(48, 50, 54), "roughness": 0.4, "metallic": 0.5},
+    "frame": {"color": srgb(56, 62, 69), "roughness": 0.4, "metallic": 0.5},
     "louver": {"color": srgb(78, 80, 84), "roughness": 0.45, "metallic": 0.5},
     "glass": {"color": srgb(70, 85, 100), "roughness": 0.04, "metallic": 0.6},
     "glass_rail": {"color": srgb(190, 215, 225, 0.2), "roughness": 0.03},
-    "wood": {"color": srgb(152, 138, 124), "roughness": 0.7},
-    "wood_dark": {"color": srgb(118, 104, 94), "roughness": 0.7},
-    "fascia": {"color": srgb(172, 144, 122), "roughness": 0.6},
+    "wood": {"color": srgb(153, 132, 113), "roughness": 0.7},
+    "wood_dark": {"color": srgb(98, 86, 79), "roughness": 0.7},
+    "fascia": {"color": srgb(182, 161, 143), "roughness": 0.6},
     "interior": {"color": srgb(40, 40, 42), "roughness": 0.9},
     # site
     "ground": {"color": srgb(178, 171, 156), "roughness": 1.0},

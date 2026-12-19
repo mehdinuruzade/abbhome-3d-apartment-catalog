@@ -89,8 +89,10 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
   // A phone's sheet follows a swipe on its handle or head: up opens it fully,
   // down folds it to half, and down again from half closes it.
   const swipe = useRef<{ y: number; id: number } | null>(null);
+  const swiped = useRef(false);
   const onSwipeStart = (e: ReactPointerEvent) => {
     if (!NARROW() || e.pointerType === "mouse" || (e.target as HTMLElement).closest(".header-buttons")) return;
+    swiped.current = false;
     swipe.current = { y: e.clientY, id: e.pointerId };
   };
   const onSwipeEnd = (e: ReactPointerEvent) => {
@@ -98,6 +100,7 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
     swipe.current = null;
     if (!s || s.id !== e.pointerId) return;
     const dy = e.clientY - s.y;
+    swiped.current = Math.abs(dy) > 36;
     if (dy < -36) setFull(true);
     else if (dy > 36) {
       if (full) setFull(false);
@@ -109,7 +112,11 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
 
   return (
     <aside ref={aside} className={["panel details", full ? "full" : "peek"].join(" ")} aria-label={t.apartment(apt.number)}>
-      <button className="sheet-handle" onClick={() => setFull(!full)} aria-expanded={full}
+      <button className="sheet-handle" onClick={(e) => {
+        // Some touch browsers send a click after a swipe on the handle.
+        if (!swiped.current || e.detail === 0) setFull(!full);
+        swiped.current = false;
+      }} aria-expanded={full}
         aria-label={full ? t.sheetLess : t.sheetMore} {...swipeProps}><i /></button>
       <header className="details-head" {...swipeProps}>
         <div className="details-title">

@@ -50,7 +50,12 @@ export function AvailabilityGrid({ catalog, matching, selectedId, tower, forInsi
     catalog.apartments.filter((a) => pred(a) && a.status === "available" && (!matching || matching.has(a.id))).length;
   const left = (a: Apartment) => (!!matching && !matching.has(a.id)) || (rooms !== null && a.room_count !== rooms);
   const selected = selectedId ? catalog.apartmentById.get(selectedId) ?? null : null;
-  const shown = hovered ?? preview ?? selected;
+  // Switching tabs or filters must never leave an Open button for a
+  // previously previewed apartment in another tower or on another floor.
+  useEffect(() => { setPreview(null); setHovered(null); }, [tab, rooms, view, floorShown]);
+  const visibleSelection = selected && (!tab || selected.tower === tab) && (!plan || selected.floor === floorShown)
+    && (rooms === null || selected.room_count === rooms) ? selected : null;
+  const shown = hovered ?? preview ?? visibleSelection;
 
   const onCell = (a: Apartment) => {
     // A first tap previews it below; the same tap again (or Open) opens it.

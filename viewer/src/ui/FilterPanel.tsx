@@ -16,6 +16,7 @@ interface Props {
   onChange: (f: Filters) => void;
   showStatus: boolean;
   onShowStatus: (on: boolean) => void;
+  onShowResults: () => void;
   /** Saved apartments, oldest first. */
   saved: Apartment[];
   onCompare: () => void;
@@ -27,6 +28,8 @@ interface Props {
   fold: boolean;
 }
 
+const desktopLayout = "(min-width: 720px) and (min-height: 501px)";
+
 /** Top left: the filters with the apartments they match as a list (hover a row
  *  to see it in 3D, click to fly there), and a second tab for saved ones.
  *  Tower, rooms, floor and area are always in view; price and status sit
@@ -35,9 +38,9 @@ interface Props {
 export function FilterPanel(props: Props) {
   const { apartments, matching, filters, open, onChange, showStatus, onShowStatus, saved } = props;
   const t = useT();
-  const [expanded, setExpanded] = useState(() => matchMedia("(min-width: 720px)").matches);
+  const [expanded, setExpanded] = useState(() => matchMedia(desktopLayout).matches);
   useEffect(() => {
-    const desktop = matchMedia("(min-width: 720px)");
+    const desktop = matchMedia(desktopLayout);
     const resize = () => setExpanded(desktop.matches && !props.fold);
     desktop.addEventListener("change", resize);
     return () => desktop.removeEventListener("change", resize);
@@ -61,7 +64,7 @@ export function FilterPanel(props: Props) {
 
   return (
     <section className={["panel filters", expanded && "expanded"].filter(Boolean).join(" ")} aria-label={t.find}>
-      <button className="panel-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <button className="panel-toggle" aria-label={t.find} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
         <span className="panel-title">{t.find}</span>
         <span className={activeCount ? "count-pill on" : "count-pill"}>{t.of(matching.length, apartments.length)}</span>
@@ -161,7 +164,7 @@ export function FilterPanel(props: Props) {
             </div>
           )}
           {tab === "find" && (
-            <button className="primary show-results" onClick={() => setExpanded(false)}>
+            <button className="primary show-results" onClick={() => { setExpanded(false); props.onShowResults(); }}>
               {t.showOnBuilding(matching.length)}
             </button>
           )}

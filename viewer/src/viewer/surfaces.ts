@@ -47,14 +47,18 @@ const DETAIL: Record<string, string> = {
   // that fade out once they get finer than a pixel.
   stone: /* glsl */ `
     vec2 cell = st / vec2(1.2, 0.6);
-    vec2 g = fract(cell);
-    float d = min(min(g.x, 1.0 - g.x) * 1.2, min(g.y, 1.0 - g.y) * 0.6);
-    float w = fwidth(d);
-    float joint = (1.0 - smoothstep(0.004, 0.012 + w, d)) * (1.0 - smoothstep(0.01, 0.04, w));
-    diffuseColor.rgb *= (1.0 + (h21(floor(cell)) - 0.5) * 0.08 + (vnoise(st * 3.0) - 0.5) * 0.06) * (1.0 - 0.16 * joint);`,
+    // Use the footprint before wrapping so joints fade smoothly during orbit.
+    vec2 pixel = max(fwidth(st), vec2(0.001));
+    vec2 edge = abs(fract(cell + 0.5) - 0.5) * vec2(1.2, 0.6);
+    vec2 seam = (1.0 - smoothstep(vec2(0.002), 0.008 + pixel, edge)) * min(0.012 / pixel, vec2(1.0));
+    float panel = h21(floor(cell)) - 0.5;
+    float vein = vnoise(st * vec2(0.85, 5.0)) - 0.5;
+    diffuseColor.rgb *= (1.0 + panel * vec3(0.055, 0.065, 0.08) + vein * 0.05) * (1.0 - 0.32 * max(seam.x, seam.y));`,
   wood: /* glsl */ `
     float grain = vnoise(vec2(st.x * 14.0, st.y * 0.7)) * 0.6 + vnoise(vec2(st.x * 45.0, st.y * 2.0)) * 0.4;
-    diffuseColor.rgb *= 0.86 + 0.26 * grain;`,
+    float board = abs(fract(st.x / 0.22 + 0.5) - 0.5);
+    float gap = (1.0 - smoothstep(0.01, 0.045, board)) * (1.0 - smoothstep(0.01, 0.07, fwidth(st.x)));
+    diffuseColor.rgb *= (0.85 + 0.28 * grain) * (1.0 - 0.28 * gap);`,
   metal: /* glsl */ `
     diffuseColor.rgb *= 0.93 + 0.12 * vnoise(st * vec2(2.0, 18.0));`,
 };
@@ -122,7 +126,7 @@ export function addRoomsBehindGlass(mat: MeshStandardMaterial) {
         vec3 d = vec3(dot(ray, alongAxis), ray.y, max(dot(ray, into), 1e-3));
         vec3 q = vec3(f.x * 3.4, f.y * 3.3, 0.0);
         float tu = d.x > 0.0 ? (3.4 - q.x) / d.x : (d.x < 0.0 ? -q.x / d.x : 1e4);
-        float tv = d.y > 0.0 ? (2.9 - q.y) / d.y : (d.y < 0.0 ? -q.y / d.y : 1e4);
+        float tv = d.y > 0.0 ? (3.3 - q.y) / d.y : (d.y < 0.0 ? -q.y / d.y : 1e4);
         float tw = 4.0 / d.z;
         float t = min(min(tu, tv), tw);
         vec3 hitp = q + d * t;
@@ -136,10 +140,16 @@ export function addRoomsBehindGlass(mat: MeshStandardMaterial) {
         float left = h2 < 0.55 ? 0.1 + 0.25 * h3 : 0.0;
         float right = h2 > 0.3 ? 0.08 + 0.22 * h1 : 0.0;
         float curtain = shop ? 0.0 : max(step(f.x, left), step(1.0 - right, f.x));
-        vec3 fabric = mix(vec3(0.8, 0.76, 0.68), vec3(0.6, 0.62, 0.65), h3) * (0.86 + 0.14 * sin(f.x * 95.0));
+        vec2 px = fwidth(vec2(along, vWorldPos.y));
+        vec3 fabric = mix(vec3(0.6, 0.56, 0.49), vec3(0.38, 0.4, 0.44), h3)
+          * (0.86 + 0.14 * sin(f.x * 95.0) * (1.0 - smoothstep(0.04, 0.14, px.x)));
         float blind = shop ? 0.0 : step(0.62, h3) * step(1.0 - (0.15 + 0.5 * h1), f.y);
-        vec3 slats = vec3(0.84, 0.82, 0.78) * (0.82 + 0.18 * step(0.5, fract(f.y * 40.0)));
-        vec3 inside = shop ? vec3(0.32, 0.3, 0.27) : mix(mix(room, fabric, curtain), slats, blind);
+        vec3 slats = vec3(0.58, 0.57, 0.54) * (0.91 + 0.09 * sin(f.y * 251.327) * (1.0 - smoothstep(0.02, 0.05, px.y)));
+        vec3 inside = shop ? vec3(0.085, 0.104, 0.119) : mix(mix(room, fabric, curtain), slats, blind);
+        // A little reflected daylight reaches even the deeply recessed terrace
+        // panes. The occlusion atlas otherwise blacks out the entire band.
+        totalEmissiveRadiance += (1.0 - uNight) * vec3(0.028, 0.049, 0.076)
+          * (0.55 + 0.45 * f.y) * (1.0 - abs(n.y));
         diffuseColor.rgb = inside;`)
       // Solar-control double glazing: about 16% reflected head-on (plain glass is 4%).
       .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
@@ -155,10 +165,12 @@ export function addRoomsBehindGlass(mat: MeshStandardMaterial) {
         {
           vec3 rW = reflect(normalize(vWorldPos - cameraPosition), n);
           float across = mix(h31(bay + 11.3), vnoise(vec2(along * 0.11, vWorldPos.y * 0.07) + 3.0), 0.65);
-          vec3 opposite = mix(vec3(0.09, 0.1, 0.09), vec3(0.66, 0.63, 0.58), smoothstep(0.2, 0.8, across)) * (0.8 + 0.4 * f.y);
-          radiance = mix(radiance, opposite * (1.0 - 0.93 * uNight), smoothstep(0.02, -0.12, rW.y));
+          vec3 opposite = mix(vec3(0.055, 0.085, 0.105), vec3(0.47, 0.52, 0.56), smoothstep(0.2, 0.8, across)) * (0.8 + 0.4 * f.y);
+          float sky = smoothstep(-0.48, 0.12, rW.y + 0.08 * (across - 0.5));
+          vec3 horizon = vec3(0.37, 0.61, 0.86) * (0.75 + 0.45 * f.y);
+          radiance = mix(mix(opposite, horizon, sky) * (1.0 - 0.93 * uNight), radiance, smoothstep(-0.08, 0.16, rW.y));
           // About as bright as the dim room behind, the facade's occlusion taken off.
-          radiance = min(radiance * 2.6 * (0.7 + 0.6 * h31(bay + 2.3)), vec3(1.6));
+          radiance = min(radiance * 2.6 * (0.84 + 0.32 * h2), vec3(1.8));
         }`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         if (uNight > 0.0) {

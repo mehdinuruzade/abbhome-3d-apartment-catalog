@@ -1,19 +1,21 @@
 # Green by Avant demo review
 
-[Desktop overview](demo/complex.jpg) · [Phone overview](demo/mobile.jpg) · [Apartment details](demo/apartment.jpg)
+[Desktop overview](demo/complex.jpg) · [Tower A façade](demo/facade.jpg) · [Phone overview](demo/mobile.jpg) · [Phone floor plan](demo/mobile-floor.jpg) · [Apartment details](demo/apartment.jpg)
 
 These screenshots show a local demo with sample inventory. Prices and availability may change.
 
 ## Walkthrough
 
-1. Open the [catalog](http://localhost:5173/) after running `node run-demo.mjs`. Select tower A, then floor 14. Point out the floor cutaway and the status dots.
+1. Open the [catalog](http://localhost:5173/) after running `node run-demo.mjs`. Select tower A, then floor 14. The desktop rail shows status dots. On a phone, tap Floor beside the tower buttons. The picker includes the available count or the current filter count for each floor.
 2. Select a unit and compare it with the same layout on another floor. Open View inside, then return to the floor. Use a phone to check the touch controls and the size of the selected unit.
 3. Return to the complex. Filter by room count, open a result, save two alternatives and compare. Explain that the search count includes sold units unless filtered by status. The initial tower counts show available units.
 4. Test the [plan fallback](http://localhost:5173/?q=none&apt=B-F07-2A&inside=dollhouse). The apartment should open with a furnished floor plan and a Back to tower action.
 
 ## Visual priorities
 
-The initial view now shows more of the façades. Daylight has more sky fill, and distant buildings fade sooner. The same model, baked lighting maps, materials and render passes are used. Hovering no longer starts a 2.5-second redraw loop. Scene changes that load assets still have time to settle.
+The [Green by Avant listing](https://bina.az/yasayis-kompleksleri/green-by-avant) shows the design from the street, courtyard and above. The model uses warm white stone, darker balcony finishes and cool glazing based on these architectural renders. The material colours are visual estimates. The twelve distinct reference images and source links stay in the local project inputs under `projects/avant/green/inputs/bina-az/`.
+
+The web model changes five material colours and preserves the mesh, UVs and baked lighting. The viewer adds panel seams, grain, blinds and angle-dependent reflections in `viewer/src/viewer/surfaces.ts`. Include the viewer changes with `building.glb` for the full effect. The pre-rendered fallback retains the earlier exterior finishes.
 
 For the next Blender pass, start with the large flat podium roof and repeated paving visible between the towers. Check the vendor elevations before adding detail. Bake subtle parapet contact shadows and material variation into existing maps. Compare the same camera positions in daylight and at night. Keep apartment IDs and selectable cells stable across exports.
 
@@ -21,7 +23,7 @@ For the next Blender pass, start with the large flat podium roof and repeated pa
 
 - Green maps only A and B to ABB test buildings. C can show demo inventory. Confirm each vendor's building IDs and require verified modelId links before treating a selection as a real property. Matching by area can swap two equal units on the same floor.
 - The camera dimensions and site lighting are tuned for Green. Check the widest and tallest tower against the available screen area for each project. The levels cache now checks the project URL. The asset base is still global, so mount one catalog at a time.
-- Check the phone experience on physical devices. Desktop Chrome at 1280 × 800 and a 390 × 844 viewport covered tower and floor navigation, resizing, search, selection and the fallback link. This does not establish mobile frame times or memory use. Compare cold downloads, orbit frame times and first interior load on the same device with the same quality setting before accepting a new model.
+- Check the phone experience on physical devices. Chrome touch emulation at 320 × 568, 360 × 680, 390 × 844 and 844 × 390 covered the tower picker, floor cutaway, sheet gestures, filters, availability, balcony and fallback. The interface was checked in Azerbaijani, English and Russian. Compare cold downloads, orbit frame times and first interior load on the same physical device with the same quality setting before accepting a new model.
 - See [handover](HANDOVER.md) for packaging and [render style](RENDER_STYLE.md) for the visual reference.
 
 

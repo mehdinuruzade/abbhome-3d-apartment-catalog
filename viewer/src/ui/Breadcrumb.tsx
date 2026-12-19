@@ -1,7 +1,9 @@
 import type { CSSProperties } from "react";
 import { STATUS } from "../catalog/catalog";
 import type { Apartment, Status } from "../catalog/types";
-import { LANGS, setLang, useLang, useT } from "../i18n";
+import { LANGS, setLang, useLang, useT, type Lang } from "../i18n";
+
+const languages = { az: "Azərbaycanca", en: "English", ru: "Русский" };
 
 interface Props {
   tower: string | null;
@@ -36,7 +38,7 @@ export function Breadcrumb({ tower, floor, selected, onComplex, onTower, onFloor
   delete steps[steps.length - 1].go;
 
   return (
-    <div className="topbar">
+    <div className={steps.length === 1 ? "topbar at-complex" : "topbar"}>
       <nav className="panel breadcrumb" aria-label={t.breadcrumb}>
         {steps.length > 1 && (
           <button className="back" onClick={onBack} aria-label={t.back} title={`${t.back} (Esc)`}>
@@ -55,9 +57,16 @@ export function Breadcrumb({ tower, floor, selected, onComplex, onTower, onFloor
         <div className="lang" role="group" aria-label={t.language}>
           {LANGS.map((l) => (
             <button key={l} aria-pressed={lang === l} onClick={() => setLang(l)} lang={l}
-              title={l === "az" ? "Azərbaycanca" : l === "en" ? "English" : "Русский"}>{l.toUpperCase()}</button>
+              title={languages[l]}>{l.toUpperCase()}</button>
           ))}
         </div>
+        <label className="mobile-language">
+          {lang.toUpperCase()}
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          <select aria-label={t.language} value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+            {LANGS.map((l) => <option key={l} lang={l} value={l}>{languages[l]}</option>)}
+          </select>
+        </label>
       </nav>
       {legend && (
         <ul className="panel legend" aria-label={t.legend}>

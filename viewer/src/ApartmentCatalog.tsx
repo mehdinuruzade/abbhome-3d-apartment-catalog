@@ -443,18 +443,22 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     } else if (h.apt) select(h.apt);
   }, [focusTower, select, showFloor, floorsWithFlats]);
   const onPick = useCallback((h: Hover, kind: PickKind, p: PointerInfo, touch: boolean) => {
-    // A tap first previews (the tooltip stays, with buttons); the same tap again opens.
-    if (touch && !(pinnedRef.current && sameTarget(hoverRef.current, h))) {
+    // Tapping a tower or a labelled floor plan opens it directly. The small
+    // targets on a façade still get a preview to confirm the apartment.
+    if (touch && h.floor !== null && floor === null && !(pinnedRef.current && sameTarget(hoverRef.current, h))) {
       setHover(h);
       setPointer(p);
       setPinned(true);
-      dismissTouchHint();
       return;
     }
     setPinned(false);
     setHover(null);
     openTarget(h, kind);
-  }, [openTarget, dismissTouchHint]);
+  }, [floor, openTarget]);
+  useEffect(() => {
+    setPinned(false);
+    setHover(null);
+  }, [tower, floor, selected?.id, locating, grid]);
   const closeTip = () => {
     setPinned(false);
     setHover(null);
@@ -463,22 +467,20 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // ---- the camera
   const [reset, setReset] = useState(0);
   const [north, setNorth] = useState(0);
-  const [interacted, setInteracted] = useState(false);
   const needle = useRef<SVGGElement>(null);
   const marker = useRef<SVGGElement>(null);
   useEffect(() => {
-    if (interacted) return;
-    const stop = () => setInteracted(true);
+    if (!touchHint || tower || locating || grid) return;
     const events = ["pointerdown", "wheel", "keydown"] as const;
-    events.forEach((e) => addEventListener(e, stop, { once: true, passive: true }));
-    return () => events.forEach((e) => removeEventListener(e, stop));
-  }, [interacted]);
+    events.forEach((e) => addEventListener(e, dismissTouchHint, { once: true, passive: true }));
+    return () => events.forEach((e) => removeEventListener(e, dismissTouchHint));
+  }, [touchHint, dismissTouchHint, tower, locating, grid]);
   // Moving the camera by hand leaves the preset's view, so a copied link no longer claims it.
   const onUserMove = useCallback(() => setViewParam(null), [setViewParam]);
   const camera: CameraCommands = useMemo(() => ({
     preset, reset, north, needle, onUserMove, marker,
     autoRotate: false,          // nothing moves by itself: the scene is drawn only when the view changes
-  }), [preset, reset, north, onUserMove, interacted, tower, selected, locating]);
+  }), [preset, reset, north, onUserMove]);
 
   // ---- the keyboard: Escape steps back; arrows step floors and apartments.
   useEffect(() => {
@@ -623,6 +625,13 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
       <FilterPanel
         catalog={catalog} apartments={catalog.apartments} matching={matching} filters={filters} open={open} onChange={changeFilters}
         showStatus={showStatus} onShowStatus={setShowStatus} saved={saved} onCompare={() => setComparing(true)}
+        onShowResults={() => {
+          closeTip();
+          setListHover(null);
+          focusTower(filters.tower);
+          setViewParam(null);
+          setReset((n) => n + 1);
+        }}
         onHoverApartment={setListHover} onSelect={select} selectedId={selected?.id ?? null}
         fold={inside !== null || (!!selected && innerWidth <= 1180)}
       />
@@ -679,7 +688,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           onOpen={openFromGrid} onClose={() => setGrid(null)} />
       )}
       {three && hint && !TOUCH && !locating && <p className="hint">{hint}</p>}
-      {three && touchHint && inside === null && !locating && !selected && !grid && (
+      {three && touchHint && !tower && inside === null && !locating && !selected && !grid && (
         <div className="panel touch-hint" role="note">
           <p>{t.touchHint}</p>
           <button onClick={dismissTouchHint}>{t.gotIt}</button>

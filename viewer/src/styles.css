@@ -352,6 +352,7 @@ button.heart[aria-pressed="true"] svg { fill: currentColor; }
 .camera-bar .finish { gap: 2px; flex: none; }
 .camera-bar .finish button { padding: 5px 9px; }
 .bar-divider { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--panel-border); flex: none; }
+.balcony-light span:last-child { display: none; }
 .mini-plan { left: 16px; bottom: 16px; width: 200px; padding: 8px; }
 .mini-plan svg { display: block; width: 100%; height: auto; max-height: 220px; }
 .mini-room { cursor: pointer; }
@@ -464,8 +465,20 @@ button.icon.small { width: 26px; height: 26px; font-size: 16px; }
   /* Inside an apartment the floor strip gives way to the view; the bar wraps onto two rows. */
   .inside-on .floors { display: none; }
   .inside-on .topbar { right: 12px; }
-  .inside-on .camera-bar { display: flex; left: 12px; right: 12px; bottom: 12px; flex-wrap: wrap; justify-content: center; border-radius: 18px; }
-  .mini-plan { left: auto; right: 12px; top: 110px; bottom: auto; width: 120px; padding: 5px; }
+  .inside-on .camera-bar {
+    left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom)); width: auto; border-radius: 18px;
+    display: grid; grid-template-columns: 44px 0.9fr 1.15fr 1.4fr; padding: 6px;
+  }
+  .inside-on .camera-bar button, .inside-on .camera-bar select {
+    min-width: 0; padding: 5px 4px; min-height: 42px; font-size: 12px; border-radius: 12px; text-align: center;
+  }
+  .inside-on .camera-bar .bar-divider, .balcony-light span:first-child { display: none; }
+  .balcony-light span:last-child { display: inline; }
+  .inside-on .camera-bar .balcony-light { grid-column: span 2; }
+  .inside-on .camera-bar .finish { grid-column: 1 / 4; justify-content: stretch; }
+  .inside-on .camera-bar .finish button { flex: 1; }
+  .inside-on .camera-bar > button:last-child { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+  .mini-plan { left: auto; right: 10px; top: 66px; bottom: auto; width: 120px; padding: 5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -709,7 +722,7 @@ button.icon.small { width: 26px; height: 26px; font-size: 16px; }
   .results.cards { max-height: 230px; }
   .results .result-card { grid-template-columns: 64px 1fr; }
   .results .result-card .plan-thumb { width: 64px; height: 50px; }
-  .location { top: auto; bottom: 70px; left: 8px; right: 8px; width: auto; padding: 10px 12px; max-height: 34%; gap: 6px; }
+  .location { top: auto; bottom: calc(var(--bottom-nav) + 6px); left: 8px; right: 8px; width: auto; padding: 10px 12px; max-height: 34%; gap: 6px; }
   .location ul { gap: 0; }
   .location li button { padding: 4px 6px; }
   .map-help { display: none; }
@@ -724,29 +737,59 @@ button.icon.small { width: 26px; height: 26px; font-size: 16px; }
   .hero-card .tagline { font-size: 15px; }
 }
 
-/* Phones: the towers and floors become one row above the menu, scrolling
-   sideways; the camera stands as a small column at the right edge with its
-   views behind one button; every control is a comfortable thumb target. */
+/* A single header above the model and a thumb-accessible tower and floor row. */
+.mobile-language, .mobile-floor { display: none; }
 @media (max-width: 719px) {
-  .catalog { --bottom-nav: calc(66px + env(safe-area-inset-bottom)); }
-  .floors {
-    top: auto; right: auto; left: 8px; bottom: calc(var(--bottom-nav) + 8px); width: fit-content; max-width: calc(100% - 16px);
-    max-height: none; flex-direction: row; align-items: stretch; gap: 4px; padding: 4px; border-radius: 16px;
-    overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-snap-type: x proximity;
+  .catalog {
+    --bottom-nav: calc(62px + env(safe-area-inset-bottom));
+    --sheet-peek: clamp(min(60%, 346px + env(safe-area-inset-bottom)), 52%, 460px);
   }
-  .floors::-webkit-scrollbar { display: none; }
-  .floors button { min-height: 44px; scroll-snap-align: center; }
+  .topbar, .details-open .topbar, .inside-on .topbar { top: 10px; left: 10px; right: 68px; }
+  .breadcrumb { border-radius: 15px; padding: 2px; width: 100%; }
+  .breadcrumb ol { flex: 1; padding: 0; }
+  .breadcrumb .back { width: 44px; height: 42px; border-radius: 12px; justify-content: center; }
+  .breadcrumb .back svg { width: 19px; height: 19px; }
+  .breadcrumb .lang, .at-complex .breadcrumb ol { display: none; }
+  .at-complex { left: auto; right: 10px; }
+  .at-complex .breadcrumb { width: auto; }
+  .mobile-language, .mobile-floor {
+    display: flex; position: relative; justify-content: center; align-items: center; gap: 4px;
+    font-weight: 700; color: var(--accent); border-radius: 11px;
+  }
+  .mobile-language { width: 50px; height: 42px; flex: none; font-size: 12px; }
+  .mobile-language svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 2; fill: none; }
+  .mobile-language select, .mobile-floor select {
+    position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer;
+  }
+  .mobile-language:focus-within, .mobile-floor:focus-within { outline: 2px solid var(--accent); }
+  .filters:not(.expanded) { top: 10px; left: 10px; right: 74px; border-radius: 15px; }
+  .filters:not(.expanded) .panel-toggle { height: 46px; padding: 0 11px; gap: 6px; }
+  .topbar:not(.at-complex) + .filters:not(.expanded) { left: auto; right: 10px; }
+  .topbar:not(.at-complex) + .filters:not(.expanded) .panel-toggle { width: 46px; justify-content: center; }
+  .topbar:not(.at-complex) + .filters:not(.expanded) .panel-toggle > :not(.search-icon) { display: none; }
+  .topbar:not(.at-complex) + .filters:not(.expanded) .search-icon { width: 21px; height: 21px; }
+  .topbar:has(+ .filters.expanded) { visibility: hidden; }
+  .topbar .legend { align-self: flex-start; max-width: calc(100vw - 44px); font-size: 11px; gap: 8px; }
+  .at-complex .legend { align-self: flex-end; position: absolute; top: 54px; white-space: nowrap; }
+  .tower-badge { width: 40px; height: 40px; }
+  .floors {
+    top: auto; right: 8px; left: 8px; bottom: calc(var(--bottom-nav) + 6px); width: auto;
+    max-height: none; flex-direction: row; align-items: stretch; gap: 4px; padding: 4px; border-radius: 16px;
+    overflow-x: auto;
+  }
+  .floors button { min-height: 46px; min-width: 44px; border-radius: 11px; }
   .complex-button { padding: 0 12px; }
   .floors.has-tower .complex-button span { display: none; }
-  .tower-switch { display: flex; gap: 4px; padding: 0 4px 0 0; border-bottom: 0; border-right: 1px solid var(--panel-border); }
-  .tower-switch button { min-width: 44px; padding: 3px 6px; place-content: center; }
-  .floor-list { flex-direction: row; gap: 4px; }
-  .floors .whole-tower { margin: 0; padding: 0 10px; }
-  .floors .whole-tower span { display: none; }
-  .floor-row { display: grid; grid-template-columns: none; justify-items: center; align-content: center; gap: 0; min-width: 44px; padding: 3px 6px; background: var(--control); }
-  .floor-row .dots, .floor-row:disabled { display: none; }
-  .floor-row small { display: block; }
-  .floor-no { font-size: 15px; text-align: center; }
+  .tower-switch { display: flex; flex: 1; gap: 4px; padding: 0; border: 0; }
+  .tower-switch button { flex: 1; padding: 3px 5px; place-content: center; gap: 2px; }
+  .floors small { font-size: 11px; }
+  .floors .floor-list { display: none; }
+  .mobile-floor { flex: 0 0 39%; min-width: 0; background: var(--accent-soft); font-size: 13px; }
+  .mobile-floor span { white-space: nowrap; }
+  .apt-label { padding: 3px 4px; }
+  .apt-label strong { font-size: 11px; }
+  .apt-label span { font-size: 10px; }
+  button.room-go { font-size: 10.5px; padding: 4px; min-height: 34px; max-width: 72px; white-space: normal; }
   .details-open .floors, .sun-on .floors, .inside-on .floors, .locating .floors { display: none; }
 
   .catalog:not(.inside-on) .camera-bar {
@@ -764,18 +807,36 @@ button.icon.small { width: 26px; height: 26px; font-size: 16px; }
   .catalog:not(.inside-on) .camera-bar.open .presets button { min-height: 42px; text-align: left; padding: 0 14px; font-size: 14px; border-radius: 10px; }
   .details-open .camera-bar, .sun-on .camera-bar, .locating .camera-bar { display: none; }
 
-  .touch-hint { left: 12px; right: 64px; bottom: calc(var(--bottom-nav) + 64px); }
+  .touch-hint { left: 10px; right: 70px; padding: 7px 10px; bottom: calc(var(--bottom-nav) + 70px); }
   .breadcrumb .back, .lang button, .crumb { min-height: 34px; display: inline-flex; align-items: center; }
 
   /* The grid: one tower at a time, chips that scroll, Open across the foot. */
   .availability-tools { gap: 8px; }
   .availability-tools .segmented { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
-  .tower-tabs button { padding: 8px 10px; flex: none; }
-  .room-chips button { padding: 8px 12px; }
+  .availability-tools .tower-tabs, .availability-tools .room-chips { width: 100%; }
+  .availability-tools .tower-tabs button, .availability-tools .room-chips button {
+    flex: 1; min-width: 0; font-size: 12px; padding: 4px 1px; min-height: 40px;
+  }
+  .availability-tools .tower-tabs button { flex-direction: column; justify-content: center; align-items: center; gap: 0; }
+  .availability-tools .tower-tabs button:first-child { flex: 1.4; }
+  .availability-tools .segmented.small button { min-height: 38px; }
   .availability-tools .legend-inline { margin: 0; }
   .grid-cell { min-height: 38px; font-size: 11px; }
   .grid-info { flex-wrap: wrap; gap: 10px; }
+  .grid-info-facts { flex: 1; font-size: 12px; }
   .grid-info .open-apt { width: 100%; margin: 0; padding: 11px; }
+}
+@media (max-width: 380px) {
+  .mobile-floor svg:first-child { display: none; }
+  .mobile-floor { font-size: 12px; }
+  .floors.has-tower .complex-button { padding: 0 8px; }
+  .inside-on .camera-bar select, .inside-on .camera-bar button { font-size: 11px; padding: 5px 2px; }
+  .apt-label { padding: 2px 3px; }
+  .filters:not(.expanded) .count-pill:not(.on) { display: none; }
+}
+@media (max-width: 719px) and (max-height: 660px) {
+  .catalog:not(.inside-on) .camera-bar { flex-direction: row; }
+  .catalog:not(.inside-on) .camera-bar.open .presets { right: 0; bottom: calc(100% + 6px); }
 }
 
 /* Shared: chips, switches and disclosure rows (FilterPanel.tsx, SunStudyPanel.tsx) */
@@ -948,11 +1009,18 @@ input[type="range"].daylight::-moz-range-thumb {
 @media (max-width: 719px) {
   .filters { width: auto; }
   .filters.expanded { max-height: calc(100% - 24px); }
+  .filters .tabs button, .filters .more-filters, .filters .switch,
+  .filters .clear-filters, .results-head button, .results-head select.sort { min-height: 40px; }
+  .filters .filter-body { gap: 9px; overscroll-behavior: contain; }
+  .filter-body .results { max-height: none; overflow: visible; }
+  .filter-body .results button, .filter-body .more { min-height: 44px; }
+  .filter-body .price-range input { font-size: 16px; }
+  .filter-body > .primary { position: sticky; bottom: 0; min-height: 44px; }
   .show-results {
     display: block; flex: none; margin: 0; padding: 13px; border-radius: 0 0 var(--radius) var(--radius);
     font-weight: 700; font-size: 14.5px;
   }
-  .chips button { min-height: 38px; }
+  .chips button { min-height: 42px; }
   .dual-range { --thumb: 24px; height: 36px; }
   .dual-range input::-webkit-slider-thumb { margin-top: calc((36px - var(--thumb)) / 2); }
   .sun-study {
@@ -1051,21 +1119,28 @@ button.ghost.small svg { width: 15px; height: 15px; }
 @media (max-width: 719px) {
   .details {
     top: auto; bottom: 0; left: 0; right: 0; width: auto; border-radius: 20px 20px 0 0; border-width: 1px 0 0;
-    max-height: 52%; transition: max-height 0.25s ease;
+    max-height: var(--sheet-peek); transition: max-height 0.25s ease;
   }
-  .details.full { max-height: calc(100% - 56px); }
+  .details.full { max-height: calc(100% - 72px); }
   .sheet-handle {
     display: grid; place-items: center; width: 100%; height: 22px; padding: 0; background: none; border-radius: 0; flex: none; cursor: grab;
   }
   .sheet-handle:hover:not(:disabled) { background: none; }
   .sheet-handle i { width: 40px; height: 5px; border-radius: 3px; background: var(--control-hover); }
-  .details-head { padding: 2px 16px 8px; }
-  .details-title h2 { font-size: 19px; }
-  .details-body { padding: 0 14px 14px; gap: 12px; }
+  .details-head { padding: 0 14px 8px; }
+  .details-title { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; }
+  .details-title .eyebrow { width: 100%; font-size: 11px; }
+  .details-title h2 { font-size: 17px; }
+  .details .status-pill { margin: 0; font-size: 11px; padding: 2px 7px; }
+  .details-body { padding: 0 12px 12px; gap: 9px; }
+  .price-row { padding: 5px 8px 5px 12px; }
+  .fact-tiles { grid-template-columns: 1.3fr 1fr 1fr 0.9fr; gap: 3px; }
+  .fact-tiles > div { padding: 5px 2px; }
   .fact-tiles dt + * { font-size: 15px; }
-  .explore button { min-height: 58px; }
-  .details-actions { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
-  .details-actions .apply { padding: 13px; }
+  .explore { grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); }
+  .explore button { min-height: 60px; padding: 6px 4px; gap: 3px; }
+  .details-actions { padding: 7px 12px calc(7px + env(safe-area-inset-bottom)); }
+  .details-actions .apply { padding: 11px; }
   .details-actions .icon-text { min-width: 50px; padding: 6px 8px; }
   .same-layout button { width: 40px; min-height: 40px; }
   .dialog-backdrop.plan-dialog { padding: 0; }
@@ -1123,7 +1198,7 @@ button:not(:disabled):active { filter: brightness(0.88); }
 }
 @media (max-width: 719px) {
   /* The sheet's grip: a taller target, and a swipe on it or the head moves the sheet (DetailsPanel.tsx). */
-  .sheet-handle { height: 30px; }
+  .sheet-handle { height: 26px; }
   .details .sheet-handle, .details .details-head { touch-action: none; }
 }
 
@@ -1141,7 +1216,7 @@ button:not(:disabled):active { filter: brightness(0.88); }
 .balcony-note a { color: inherit; }
 @media (max-width: 719px) {
   .mini-plan .plan-toggle { min-height: 34px; }
-  .balcony-note { right: auto; left: 12px; top: 120px; bottom: auto; max-width: calc(100% - 190px); }
+  .balcony-note { right: auto; left: 10px; top: 66px; bottom: auto; max-width: calc(100% - 182px); }
 }
 .balcony-floor { color: var(--accent); font-weight: 700; }
 @media (min-width: 720px) {
@@ -1155,4 +1230,45 @@ button:not(:disabled):active { filter: brightness(0.88); }
   .balcony-on .breadcrumb li:nth-last-child(2)::before { content: none; }
   .balcony-on .modules { display: none; }
   .balcony-on .camera-bar { bottom: 58px; }
+}
+
+/* Short landscape screens have room for the desktop floor rail, but need
+   the search panel folded and the camera controls out of the centre. */
+@media (min-width: 720px) and (max-height: 500px) {
+  .landmark-label, .street-label, .apt-label span { display: none; }
+  .apt-label { padding: 2px 3px; }
+  .apt-label strong { font-size: 10px; }
+  .filters { left: 8px; top: 8px; z-index: 34; }
+  .filters:not(.expanded) { width: 46px; }
+  .filters:not(.expanded) .panel-toggle { padding: 0; height: 44px; justify-content: center; }
+  .filters:not(.expanded) .panel-toggle > :not(.search-icon) { display: none; }
+  .catalog .topbar { left: 62px; top: 8px; right: 144px; align-items: flex-start; }
+  .catalog .breadcrumb li:not(:nth-last-child(-n+2)), .breadcrumb .back span { display: none; }
+  .breadcrumb li:nth-last-child(2)::before { content: none; }
+  .breadcrumb .crumb { display: inline-flex; align-items: center; padding: 0 5px; }
+  .floors { top: 8px; right: 8px; max-height: calc(100% - 16px); }
+  .floors button { min-height: 40px; }
+  .modules { bottom: 8px; left: 65px; right: 140px; max-width: none; }
+  .modules button { display: flex; align-items: center; min-height: 40px; gap: 6px; }
+  .catalog:not(.inside-on) .camera-bar {
+    left: 8px; bottom: 8px; right: auto; flex-direction: column; overflow: visible;
+  }
+  .catalog:not(.inside-on) .camera-bar :is(.compass-button, .night-toggle, .views-toggle) { display: grid; width: 40px; height: 40px; }
+  .camera-bar .presets { display: none; }
+  .camera-bar.open .presets {
+    display: grid; position: absolute; bottom: 0; left: 56px; background: var(--panel); border-radius: 12px;
+    padding: 6px; box-shadow: var(--shadow);
+  }
+  .camera-bar.open .presets button { min-height: 40px; }
+  .camera-bar.open { z-index: 33; }
+  .details-open :is(.modules, .floors, .camera-bar), .inside-on :is(.modules, .floors), .hint, .touch-hint { display: none; }
+  .details { right: 8px; top: 8px; max-height: calc(100% - 16px); }
+  .details-open .topbar { right: 356px; }
+  .details-open .breadcrumb .lang { display: none; }
+  .inside-on .camera-bar { left: 8px; right: 8px; bottom: 8px; max-width: calc(100% - 32px); }
+  .inside-on .mini-plan { right: 8px; left: auto; top: 8px; bottom: auto; width: 130px; }
+  .balcony-note { top: 68px; bottom: auto; left: 10px; right: auto; }
+  .availability { padding: 8px; gap: 6px; }
+  .availability .tower-tabs button, .availability .room-chips button { padding: 5px 7px; font-size: 12px; }
+  .availability-title p { display: none; }
 }
