@@ -11,6 +11,17 @@ Use this guide when starting a vendor model, changing a shared layout or prepari
 - Keep the vendor's apartment number, the stable model ID and the sales property ID separate. Green's **B-406** has model ID **B-F04-1D**. Preserve apartment and cell IDs across exports. Equal floor, area and room count can describe two different homes. Have the mapping confirmed before using it for sales.
 - Map each distinct layout to its own plan asset. Green reuses nine layouts on floors 2–14 of A, B and C. Tower C is turned 180°. The current Blender plan exporter uses tower A, floor 5 by default. Adapt the exporter and plan lookup for vendors with different floors or towers before reusing an image.
 
+### Surroundings and balcony views
+
+Keep OpenStreetMap for the interactive Location map. Choose the data for the 3D surroundings separately. Record these checks in the project review before replacing the existing scene.
+
+1. **Verify coverage at the site.** Check the project pin, north bearing, tower positions and nearby landmarks against the vendor's survey. For Baku, request a sample of the [2GIS Buildings dataset](https://docs.2gis.com/en/pro/data/built-in/buildings) from [Urbi](https://www.urbi.ae/pro). Ask for GeoJSON building footprints, heights in metres where available, floor counts, construction status, coordinate system and survey date. Compare key obstructions against OSM and current site photos. Country coverage alone cannot confirm the accuracy of a specific block.
+2. **Check rights before importing.** Confirm permission to process the data offline, publish derived 3D geometry and renders in a commercial viewer, and hand assets to the engineers. Record attribution and redistribution limits. Keep restricted source files out of the public repository and web bundle. Check [Google photorealistic 3D coverage](https://developers.google.com/maps/documentation/javascript/3d/coverage) at the exact pin and review the [provider terms](https://cloud.google.com/maps-platform/terms). Do not trace Google imagery or copy map tiles, Street View images or meshes into Blender.
+3. **Check actual views.** Request authorized balcony or drone photos at low, middle and high floors for each distinct outlook. Record tower, position, height above ground, heading, field of view and date. Match the camera to the photos and check rooflines, park visibility and obstructions, including rotated towers. Distinguish measured heights from estimates based on storeys. Keep simulated views labelled in every language.
+4. **Protect loading and frame time.** Retain the OSM-based scene wherever better data is unavailable or unverified. For approved data, align and simplify nearby buildings offline, remove duplicates and bake distant detail into the skyline. Avoid a second live map dependency. Compare cold loads, transferred bytes and balcony frame times on the same phone before and after the change using the [buyer experience checks](#5-review-the-buyer-experience).
+
+**Green by Avant reference, 19 December 2026.** Use a 1.5 km sample radius around `40.414131, 49.960717` in Bakıxanov. Google’s coverage map showed no photorealistic 3D surface coverage there. A 2GIS sample and publication rights remain unconfirmed. Green retains its [OSM-based surroundings](DEMO_REVIEW.md#balcony-demonstration). Recheck coverage, radius and permissions for each new site.
+
 ## 2. What we changed and how to spot a regression
 
 | Problem seen in Green | Adjustment to carry forward | How to check |
