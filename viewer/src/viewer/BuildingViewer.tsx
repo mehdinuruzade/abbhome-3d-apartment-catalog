@@ -3,10 +3,11 @@ import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type CameraControlsImpl from "camera-controls";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { CameraControls, ContactShadows, Html, Line, PerformanceMonitor } from "@react-three/drei";
+import { useKeyboardWalk } from "./useKeyboardWalk";
 import { useGLTF } from "./gltf";     // with the Draco decoder served from web/draco/
 import {
   AgXToneMapping, Box3, Color, InstancedMesh, MathUtils, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, Raycaster, RepeatWrapping, Spherical, SRGBColorSpace, TextureLoader, Vector3, type Material,
-  type Group, type Texture,
+  type Camera, type Group, type Texture,
 } from "three";
 import { cellsOf, ROOM_FILL, roomAnchor, STATUS, towerCentre, type Catalog } from "../catalog/catalog";
 import type { Apartment, Cell, Facade, Room, RoomKind, Tower } from "../catalog/types";
@@ -66,6 +67,7 @@ export interface BuildingViewerProps {
   inside: InsideMode | null;
   finish: Finish;
   onInsideRoom: (room: number) => void;
+  keyboardEnabled: boolean;
   /** Build the selected apartment's inside in this mode without showing it yet
    *  (its pictures and shaders go to the graphics card a little at a time), then
    *  call `onInsideReady` with its id so we can reuse it across views. */
@@ -175,6 +177,7 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
           far={14} blur={2.4} opacity={0.3} color="#1d2531" />
         {/* Inside the Suspense so the first framing can test views against the loaded neighbours. */}
         <CameraRig catalog={catalog} selected={props.selected} tower={tower} floor={floor} plateZ={plateZ}
+          onInsideRoom={props.onInsideRoom} keyboardEnabled={props.keyboardEnabled}
           commands={props.camera} inside={inside} plane={plane} clipAt={clipAt} cutaway={cutaway} />
       </Suspense>
       <group rotation={BUILDING_ROTATION}>
@@ -575,6 +578,8 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
   const tileRef = useRef<InstancedMesh>(null!);
   const matchIds = useMemo(() => highlighted && new Set(highlighted.map((a) => a.id)), [highlighted]);
   const detailed = useReadablePlan();
+  const labels = useRef<Rect[]>([]);
+  useFrame(() => { labels.current.length = 0; }, -0.5);
   const compact = useThree((s) => s.size.width < 720 || s.size.height <= 500);
   const top = plateZ + PLATE;
   const night = props.time === "night";
@@ -649,14 +654,15 @@ function FloorLayer(props: BuildingViewerProps & { tower: string; plateZ: number
       <FloorInteriors catalog={catalog} tower={tower} floor={floor!} apartments={overview} top={top} plate={PLATE}
         labels={detailed} finish={props.finish} night={props.time === "night"} />
       {apartments.map((apt) => {
-        // Keep the selected furniture readable. Its details panel already identifies the unit.
-        if (apt.id === previewId) return null;
-        const showRooms = apt.rooms.length > 0 && !compact && (detailed || apt.id === selected?.id || apt.id === hovered?.id);
+        // The preview replaces only the geometry. Keep the same room anchors
+        // throughout the transition, even on a narrow screen.
+        const picked = apt.id === selected?.id;
+        const showRooms = apt.rooms.length > 0 && (picked || (!selected && !compact && (detailed || apt.id === hovered?.id)));
         return showRooms
           ? apt.rooms.map((room, i) => (
-            <RoomLabel key={`${apt.id}-${i}`} room={room} z={top + 0.5}
-              number={room.kind === "living" ? apt.number : undefined}
-              withArea={detailed || apt.id === selected?.id} />
+            <RoomLabel key={`${apt.id}-${i}`} room={room} z={top + (picked ? 1.55 : 0.5)}
+              number={!picked && room.kind === "living" ? apt.number : undefined}
+              labels={picked ? labels.current : undefined} withArea={!compact && (detailed || picked)} />
           ))
           : <ApartmentLabel key={apt.id} cells={cellsOf(catalog, apt)} apt={apt} z={top + 0.5} />;
       })}
@@ -683,12 +689,44 @@ function useReadablePlan() {
   return readable;
 }
 
-function RoomLabel({ room, z, number, withArea }: { room: Room; z: number; number?: string; withArea: boolean }) {
+function RoomLabel({ room, z, number, labels, withArea }: {
+  room: Room; z: number; number?: string; labels?: Rect[]; withArea: boolean;
+}) {
   const t = useT();
   const [x, y] = roomAnchor(room);
+  const element = useRef<HTMLDivElement>(null);
+  // Two narrow rooms can be closer than one translated name. Keep the
+  // room's horizontal anchor and stagger only labels that actually touch.
+  const project = useMemo(() => {
+    if (!labels) return undefined;
+    const point = new Vector3();
+    let w = 0, h = 0;
+    return (object: Object3D, camera: Camera, size: { width: number; height: number }) => {
+      point.setFromMatrixPosition(object.matrixWorld).project(camera);
+      const cx = (1 + point.x) * size.width / 2, cy = (1 - point.y) * size.height / 2;
+      if (!w && element.current) {
+        w = element.current.offsetWidth / 2 + 1;
+        h = element.current.offsetHeight / 2 + 1;
+      }
+      if (!w || point.z > 1) return [cx, cy];
+      let above = cy, below = cy;
+      for (let i = 0; i < labels.length; i++) {
+        const prevAbove = above, prevBelow = below;
+        for (const [left, top, right, bottom] of labels) {
+          if (cx + w <= left || cx - w >= right) continue;
+          if (above + h > top && above - h < bottom) above = top - h;
+          if (below + h > top && below - h < bottom) below = bottom + h;
+        }
+        if (prevAbove === above && prevBelow === below) break;
+      }
+      const py = cy - above <= below - cy ? above : below;
+      labels.push([cx - w, py - h, cx + w, py + h]);
+      return [cx, py];
+    };
+  }, [labels, room, t, withArea]);
   return (
-    <Html position={[x, y, z]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
-      <div className="room-label">
+    <Html position={[x, y, z]} center calculatePosition={project} zIndexRange={labels ? [23, 21] : [20, 0]} style={{ pointerEvents: "none" }}>
+      <div ref={element} className={labels ? "room-label selected-room" : "room-label"}>
         {number && <strong>{number}</strong>}
         <span>{roomName(room, t)}</span>
         {withArea && <small>{room.area_m2.toFixed(1)} m²</small>}
@@ -1062,9 +1100,10 @@ function floorFlight(c: Controls, end: Vector3, target: Vector3, offset: readonl
   };
 }
 
-function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, ...cut }: FloorCut & {
+function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, onInsideRoom, keyboardEnabled, ...cut }: FloorCut & {
   catalog: Catalog; selected: Apartment | null; tower: string | null; floor: number | null; plateZ: number | null;
   commands: CameraCommands; inside: InsideMode | null;
+  onInsideRoom: (room: number) => void; keyboardEnabled: boolean;
 }) {
   const ref = useRef<Controls>(null);
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
@@ -1079,6 +1118,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, 
   const lens: Lens = inside === null ? "outside" : inside === "dollhouse" ? "dollhouse" : "walk";
   const roof = useMemo(() => Math.max(...catalog.floors.map((f) => f.z[1])), [catalog]);
   const flight = useFloorCut(cut, tower, roof, lens === "walk");
+  const crossed = useKeyboardWalk(ref, catalog, selected, inside, onInsideRoom, keyboardEnabled);
 
   useEffect(() => {
     const c = ref.current;
@@ -1101,6 +1141,11 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, 
       aspect: !before || refit ? aspect : before.aspect,
       plateZ, tower, selectedId: selected?.id ?? null, focusId: focus?.id ?? null, detailsOpen, preset, reset, inside: insideKey,
     };
+    if (crossed.current !== null) {
+      const walked = crossed.current === inside && before?.selectedId === selected?.id && before?.reset === reset;
+      crossed.current = null;
+      if (walked) return;
+    }
     const home = preset ? presetView(catalog, preset, tower) : tower ? towerView(catalog, tower) : complexView(catalog);
     // Cross walls with a brief dissolve at the destination. Flying through
     // furniture or the ceiling makes it hard to tell where a room begins.
@@ -1172,7 +1217,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, 
     } else if (before.detailsOpen) {
       c.setFocalOffset(0, 0, 0, true);     // the panel closed: re-centre, stay where the user is
     }
-  }, [catalog, selected, tower, floor, plateZ, camera, size, scene, preset, reset, inside, lens, dom, flight]);
+  }, [catalog, selected, tower, floor, plateZ, camera, size, scene, preset, reset, inside, lens, dom, flight, crossed]);
 
   // Turn north up on the screen: the camera looks along true north.
   const northAxis = useMemo(() => {

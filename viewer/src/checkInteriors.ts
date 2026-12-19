@@ -3,6 +3,7 @@
 import { buildCatalog } from "./catalog/catalog";
 import { interiorOf, itemPoint, itemRect, type Rect } from "./catalog/interior";
 import { doorways, roomShot } from "./viewer/Inside";
+import { walkingPlan } from "./viewer/walk";
 
 export async function checkInteriors(base = "/") {
   const [cells, apartments] = await Promise.all(["cells.json", "apartments.json"].map(async (file) => {
@@ -26,6 +27,23 @@ export async function checkInteriors(base = "/") {
     const entries = edges.filter((d) => d.rooms.includes(-1));
     if (entries.length !== 1 || !entries[0].rooms.some((i) => apt.rooms[i]?.kind === "hall")) {
       issues.push(`${apt.id} missing or ambiguous entrance`);
+    }
+    const walk = walkingPlan(catalog, apt);
+    for (const { mid: [x, y], rooms, door: { swing: [dx, dy] } } of edges) {
+      // Approach from the side the leaf opens into, then walk back through.
+      const start: [number, number] = [x + dx * 0.35, y + dy * 0.35];
+      const end = walk.move(...start, -dx * 0.7, -dy * 0.7);
+      if (rooms.includes(-1)) {
+        if (walk.roomAt(...end) < 0 || Math.hypot(end[0] - x, end[1] - y) < 0.19) {
+          issues.push(`${apt.id} can walk through the front door`);
+        }
+      } else {
+        const [u, v] = walk.move(...end, dx * 0.7, dy * 0.7);
+        if (Math.hypot(end[0] - x + dx * 0.35, end[1] - y + dy * 0.35) > 0.001 ||
+            Math.hypot(u - start[0], v - start[1]) > 0.001) {
+          issues.push(`${apt.id} blocked passage between rooms ${rooms.join(" and ")}`);
+        }
+      }
     }
     // No bedroom should be the only route to the kitchen, lounge or main bath.
     const reached = new Set([-1]);

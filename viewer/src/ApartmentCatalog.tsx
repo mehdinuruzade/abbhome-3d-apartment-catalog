@@ -537,7 +537,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   useEffect(() => setStripHover(null), [tower, floor]);
 
   const level3 = selected ? "apartment" : floor !== null ? "floor" : tower !== null ? "tower" : "complex";
-  const hint = inside === "balcony" ? t.hintBalcony : inside !== null ? (inside === "dollhouse" ? t.hintDollhouse : t.hintWalk)
+  const hint = inside !== null ? (inside === "dollhouse" ? t.hintDollhouse : t.hintWalk)
     : level3 === "complex" ? t.hintComplex : level3 === "tower" ? t.hintTower : level3 === "floor" ? t.hintFloor : null;
   const insideLabel = inside === null || !selected ? null : inside === "dollhouse" ? t.inside
     : inside === "balcony" ? t.balconyView : roomName(selected.rooms[inside], t);
@@ -602,6 +602,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           catalog={catalog} modelUrl={modelUrl} hover={sceneHover} selected={selected}
           highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
           sunStudy={null} onTower={focusTower} camera={camera}
+          keyboardEnabled={!grid && !comparing && !locating && !applying}
           inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
           prepareInside={prepareInside} previewReady={readyId === selected?.id} onInsideReady={setReadyId}
           poster={levels && inside === null ? masterplanImage() : null}

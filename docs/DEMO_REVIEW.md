@@ -68,6 +68,8 @@ Deploy the updated viewer with the package. Version 2 of city.json adds an optio
 
 ## Furnished apartment walkthrough
 
+Select [B-406 on floor 4](http://localhost:5173/?tower=B&floor=4&apt=B-F04-1D). Check that the room names stay visible when the detailed furniture appears, including on a phone. On desktop, enter the dollhouse and press W to start in the hall. Walk forward through the door into the living room and press S to return. Check that the room selector and mini plan follow without a camera jump. Use A and D to sidestep, the left and right arrows to turn, and the up and down arrows to walk forward and back. Drag to look around. Escape returns to the dollhouse.
+
 [Floor preview](demo/interior-preview.jpg) · [Living room](demo/interior-living.jpg) · [Kitchen](demo/interior-kitchen.jpg) · [Dark bedroom](demo/interior-bedroom.jpg)
 
 Open [A-99 on floor 12](http://localhost:5173/?tower=A&floor=12&apt=A-F12-2A). The overview uses simplified furniture. After the camera moves in, the selected unit reuses the detailed geometry from the dollhouse. Data Saver skips background preparation until a visitor asks to enter. The room list below the plan also opens each room directly. Switch finishes, step onto the balcony, then use Back twice to check that the selected apartment retains its finish.
@@ -89,7 +91,7 @@ The navigation follows two useful patterns. [Matterport Showcase](https://suppor
 
 ### Regression checks
 
-With the local Vite demo open, run the following in the browser console. It checks the static export, including units outside the filtered sales inventory. It checks shared access, door swings, fixture placement, proposed room totals, camera clearance and nearby storage obstructing the initial view.
+With the local Vite demo open, run the following in the browser console. It checks the static export, including units outside the filtered sales inventory. It checks shared access, walking through interior doors in both directions, front door boundaries, door swings, fixture placement, proposed room totals, camera clearance and nearby storage obstructing the initial view.
 
 ```js
 await import("/src/checkInteriors.ts").then(m => m.checkInteriors())

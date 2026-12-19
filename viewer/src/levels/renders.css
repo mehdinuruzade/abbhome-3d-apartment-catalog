@@ -65,6 +65,8 @@
 .scene-loading.with-poster > span { background: rgba(255, 255, 255, 0.85); padding: 6px 12px; border-radius: 6px; }
 .no-3d-note { margin: 0; font-size: 12px; color: var(--muted); }
 @media (max-width: 719px) {
+  .floor-render .render-room text { font-size: 41px; }
+  .floor-render .render-room text.sub { display: none; }
   .plan-stage.floor, .details-open .plan-stage.floor { padding: 72px 8px calc(var(--bottom-nav) + 76px); }
   .details-open .plan-stage.floor { bottom: var(--sheet-peek); padding-bottom: 8px; }
   .mode-switch, .three-on .mode-switch { left: 8px; right: auto; margin: 0; bottom: calc(var(--bottom-nav) + 72px); padding: 9px 14px; }

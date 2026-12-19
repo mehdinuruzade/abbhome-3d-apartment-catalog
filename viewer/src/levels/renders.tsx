@@ -44,13 +44,27 @@ export function useLevels(): LevelsFile | null | undefined {
 }
 
 const pts = (p: Pt[]) => p.map(([x, y]) => `${x},${y}`).join(" ");
+function bounds(points: Pt[]) {
+  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function RoomNames({ unit, apt, turn }: { unit: LevelsFile["units"][string]; apt: Apartment; turn: boolean }) {
+  const t = useT();
+  return unit.rooms.map((r, i) => (
+    <g key={i} className="render-room" transform={`translate(${r.label[0]} ${r.label[1]})${turn ? " rotate(180)" : ""}`}>
+      <text>{apt.rooms[i] ? roomName(apt.rooms[i], t) : r.name_en}</text>
+      <text className="sub" y={34}>{r.area_m2.toFixed(1)} m²</text>
+    </g>
+  ));
+}
 
 /** One apartment's furnished plan with its rooms named. A tower built turned
  *  half round (C) shows it turned, so it lies as it stands on the site. */
 export function UnitRender({ levels, catalog, apt, className = "unit-render" }: {
   levels: LevelsFile; catalog: Catalog; apt: Apartment; className?: string;
 }) {
-  const t = useT();
   const unit = levels.units[apt.type];
   if (!unit) return null;
   const turn = !!catalog.towerById.get(apt.tower)?.turn;
@@ -59,12 +73,7 @@ export function UnitRender({ levels, catalog, apt, className = "unit-render" }: 
     <svg className={className} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={apt.number}>
       <g transform={turn ? `rotate(180 ${w / 2} ${h / 2})` : undefined}>
         <image href={levelUrl(unit.image)} width={w} height={h} />
-        {unit.rooms.map((r, i) => (
-          <g key={i} className="render-room" transform={`translate(${r.label[0]} ${r.label[1]})${turn ? " rotate(180)" : ""}`}>
-            <text>{apt.rooms[i] ? roomName(apt.rooms[i], t) : r.name_en}</text>
-            <text className="sub" y={34}>{r.area_m2.toFixed(1)} m²</text>
-          </g>
-        ))}
+        <RoomNames unit={unit} apt={apt} turn={turn} />
       </g>
     </svg>
   );
@@ -72,8 +81,9 @@ export function UnitRender({ levels, catalog, apt, className = "unit-render" }: 
 
 /** A floor of one tower as its furnished plan: every apartment outlined in its
  *  status colour and labelled; hover and click as on the grid. */
-export function FloorRender({ levels, catalog, tower, floor, onCell, onHover, picked, dimmed }: {
+export function FloorRender({ levels, catalog, tower, floor, onCell, onHover, picked, dimmed, selected }: {
   levels: LevelsFile; catalog: Catalog; tower: string; floor: number;
+  selected?: Apartment | null;
   onCell: (apt: Apartment) => void; onHover?: (apt: Apartment | null) => void;
   picked?: (apt: Apartment) => boolean; dimmed?: (apt: Apartment) => boolean;
 }) {
@@ -81,8 +91,16 @@ export function FloorRender({ levels, catalog, tower, floor, onCell, onHover, pi
   const turn = !!catalog.towerById.get(tower)?.turn;
   const { width: w, height: h } = shot;
   const id = (type: string) => `${tower}-F${String(floor).padStart(2, "0")}-${type}`;
+  // The unit and floor renders have different margins. Match their actual
+  // outlines so the unit's room labels align with the floor underneath.
+  const polygon = selected && shot.apartments.find((p) => id(p.type) === selected.id);
+  const unit = polygon && levels.units[polygon.type];
+  const box = polygon && unit?.rooms.length ? bounds(polygon.points) : null;
+  const source = box && unit && bounds(unit.rooms.flatMap((r) => r.points));
+  const view = box ? [turn ? w - box.x - box.width - 50 : box.x - 50,
+    turn ? h - box.y - box.height - 50 : box.y - 50, box.width + 100, box.height + 100] : [0, 0, w, h];
   return (
-    <svg className="floor-render" viewBox={`0 0 ${w} ${h}`} onMouseLeave={() => onHover?.(null)}>
+    <svg className="floor-render" viewBox={view.join(" ")} onMouseLeave={() => onHover?.(null)}>
       <g transform={turn ? `rotate(180 ${w / 2} ${h / 2})` : undefined}>
         <image href={levelUrl(shot.image)} width={w} height={h} />
         {shot.apartments.map((p) => {
@@ -94,11 +112,15 @@ export function FloorRender({ levels, catalog, tower, floor, onCell, onHover, pi
               <polygon points={pts(p.points)} tabIndex={0} role="button" aria-label={`${a.number}, ${a.area_m2.toFixed(1)} m²`}
                 onClick={() => onCell(a)} onMouseEnter={() => onHover?.(a)} onFocus={() => onHover?.(a)}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onCell(a); } }} />
-              <g className="render-tag" transform={`translate(${p.label[0]} ${p.label[1]})${turn ? " rotate(180)" : ""}`}>
+              {p === polygon && box && source && unit ? (
+                <g transform={`translate(${box.x} ${box.y}) scale(${box.width / source.width} ${box.height / source.height}) translate(${-source.x} ${-source.y})`}>
+                  <RoomNames unit={unit} apt={a} turn={turn} />
+                </g>
+              ) : <g className="render-tag" transform={`translate(${p.label[0]} ${p.label[1]})${turn ? " rotate(180)" : ""}`}>
                 <rect x={-w * 0.037} y={-h * 0.023} width={w * 0.074} height={h * 0.046} rx={h * 0.009} />
                 <text y={-h * 0.002}>{a.number}</text>
                 <text className="sub" y={h * 0.015}>{a.area_m2.toFixed(1)} m²</text>
-              </g>
+              </g>}
             </g>
           );
         })}

@@ -41,7 +41,7 @@ export function PlanStage({ catalog, levels, tower, floor, selected, hover, high
     return (
       <div className="plan-stage floor" onMouseMove={track}>
         <FloorRender levels={levels} catalog={catalog} tower={shownTower} floor={shownFloor}
-          onCell={onApartment}
+          onCell={onApartment} selected={selected}
           onHover={(a) => onHover(a ? { tower: a.tower, floor: a.floor, apt: a } : null, a ? at.current : null)}
           picked={(a) => a.id === selected?.id || a.id === hover?.apt?.id}
           dimmed={matching ? (a) => !matching.has(a.id) : undefined} />

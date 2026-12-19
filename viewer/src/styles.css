@@ -251,6 +251,12 @@ button.icon { width: 32px; height: 32px; padding: 0; font-size: 20px; line-heigh
   display: grid; justify-items: center; padding: 1px 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.72);
   color: #1f2328; font-size: 10px; line-height: 1.15; white-space: nowrap;
 }
+.room-label.selected-room { width: max-content; max-width: 106px; padding: 3px 6px; border-radius: 6px; font-size: 12px; font-weight: 600;
+  text-align: center; white-space: normal; background: rgba(255,255,255,.93); box-shadow: 0 1px 5px #30221426; }
+.room-label.selected-room small { white-space: nowrap; font-size: 10px; font-weight: 500; }
+@media (max-width: 719px), (max-height: 500px) {
+  .room-label.selected-room { max-width: 70px; padding: 2px 4px; font-size: 10.5px; }
+}
 .room-label strong { font-size: 11px; }
 .room-label small { font-size: 9px; color: #59636e; }
 
