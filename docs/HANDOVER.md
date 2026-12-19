@@ -1,5 +1,7 @@
 # Handing a project over: from plans to a live 3D catalog
 
+Before packaging, run the [project guide's model and walkthrough checks](PROJECT_GUIDE.md#4-rebuild-and-verify). Save the viewer revision with the asset manifest so engineers have the matching code.
+
 For each new building project. Three parties: the modeller (Claude with
 Blender, guided by the product owner), the software engineer, and the admin
 team that connects apartments to data.

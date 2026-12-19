@@ -1,5 +1,7 @@
 # Projects
 
+Use the [project guide](../docs/PROJECT_GUIDE.md) when adding a vendor or revising a layout. It includes the plan rebuild steps and entrance checks for all apartments.
+
 One folder per developer, one folder per project inside it:
 
 ```

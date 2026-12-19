@@ -1,5 +1,7 @@
 # Green by Avant demo review
 
+See the [project guide](PROJECT_GUIDE.md) for the lessons to carry into the next vendor model and the complete rebuild sequence.
+
 [Desktop overview](demo/complex.jpg) · [Tower A façade](demo/facade.jpg) · [Phone overview](demo/mobile.jpg) · [Phone floor plan](demo/mobile-floor.jpg) · [Apartment details](demo/apartment.jpg)
 
 These screenshots show a local demo with sample inventory. Prices and availability may change.

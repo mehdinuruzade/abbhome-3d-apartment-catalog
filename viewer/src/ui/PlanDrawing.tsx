@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ROOM_FILL } from "../catalog/catalog";
-import { itemPoint, type Door, type Item, type Point, type Wall, type WallKind } from "../catalog/interior";
+import { doorLeafTip, itemPoint, type Door, type Item, type Point, type Wall, type WallKind } from "../catalog/interior";
 import type { CoreFeature, Room, RoomKind } from "../catalog/types";
 
 // Plan drawing pieces for SVGs in building metres with y flipped about `Y`
@@ -89,7 +89,7 @@ export function WallsDrawing({ walls, Y }: { walls: Wall[]; Y: number }) {
   );
 }
 
-/** Door leaves standing open, with the arc they sweep. */
+/** Show leaves as placed in the walkthrough, with the swing clearance arc. */
 export function DoorsDrawing({ doors, Y }: { doors: Door[]; Y: number }) {
   const svg = ([x, y]: Point): Point => [x, Y - y];
   return (
@@ -97,12 +97,13 @@ export function DoorsDrawing({ doors, Y }: { doors: Door[]; Y: number }) {
       {doors.map((d, i) => {
         const h = svg(d.hinge);
         const other = svg(d.hinge === d.a ? d.b : d.a);
-        const tip = svg([d.hinge[0] + d.swing[0] * d.width, d.hinge[1] + d.swing[1] * d.width]);
-        const cross = (other[0] - h[0]) * (tip[1] - h[1]) - (other[1] - h[1]) * (tip[0] - h[0]);
+        const tip = svg(doorLeafTip(d));
+        const open = svg([d.hinge[0] + d.swing[0] * d.width, d.hinge[1] + d.swing[1] * d.width]);
+        const cross = (other[0] - h[0]) * (open[1] - h[1]) - (other[1] - h[1]) * (open[0] - h[0]);
         return (
           <g key={i} className="plan-ink plan-door">
             <line x1={h[0]} y1={h[1]} x2={tip[0]} y2={tip[1]} />
-            <path d={`M${other[0]} ${other[1]}A${d.width} ${d.width} 0 0 ${cross > 0 ? 1 : 0} ${tip[0]} ${tip[1]}`} />
+            <path d={`M${other[0]} ${other[1]}A${d.width} ${d.width} 0 0 ${cross > 0 ? 1 : 0} ${open[0]} ${open[1]}`} />
           </g>
         );
       })}

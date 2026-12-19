@@ -15,7 +15,7 @@ Options (all optional):
 Builds the floor in a fresh scene from interiors.json: walls cut at CUT with
 near-black cut tops, honey-oak herringbone through the rooms and terrazzo in
 bathrooms (procedural PBR with real joints), modelled furniture with bevelled
-and upholstered edges, thin dark window frames, open door leaves, the core
+and upholstered edges, thin dark window frames, closed entries, open interior doors, the core
 with lift cars and stairs. Light: a warm low sun from the south-west that gets
 in only through the windows (an unseen storey above the cut, `unseen()`), plus
 an even sky fill from above. Only floor textiles are added by dress().
@@ -858,14 +858,15 @@ def wall(w, h=CUT):
 
 
 def door(d):
-    (hx, hy), (sx, sy), width = d["hinge"], d["swing"], d["width"]
-    tx, ty = hx + sx * width, hy + sy * width
-    th = 0.04
-    if sx != 0:
+    # Use the same leaf endpoints as the walkthrough and its collision checks.
+    (hx, hy), (tx, ty) = d["hinge"], d["tip"]
+    th = 0.06 if d["entrance"] else 0.04
+    if abs(tx - hx) > 1e-3:
         r = (min(hx, tx), hy - th / 2, max(hx, tx), hy + th / 2)
     else:
         r = (hx - th / 2, min(hy, ty), hx + th / 2, max(hy, ty))
-    box("plain:f6f4ef:0.4", r[0], r[1], 0.01, r[2], r[3], CUT - 0.06, bevel=0.006, name="door-leaf")
+    material = "plain:c9a27a:0.6" if d["entrance"] else "plain:f6f4ef:0.4"
+    box(material, r[0], r[1], 0.01, r[2], r[3], CUT - 0.06, bevel=0.006, name="door-leaf")
     unseen(box("plaster", r[0], r[1], CUT, r[2], r[3], 2.1, name="upper-leaf"))
     (ax, ay), (bx, by) = d["a"], d["b"]
     if abs(ay - by) < 1e-3:

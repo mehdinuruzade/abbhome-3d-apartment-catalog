@@ -3,6 +3,8 @@
 An interactive 3D catalog of the residential complex on Ruhulla Axundov street,
 Baku (towers A, B and C): a proof of concept to connect to abbhome.az.
 
+Start a new vendor model with the [project guide](docs/PROJECT_GUIDE.md). It covers the fixes made for Green by Avant, whole-catalog checks and the engineering handover.
+
 - `viewer/`: the catalog (React and three.js). See `viewer/README.md`.
 - `server/`: the data API (live statuses and prices, applications, analytics,
   the `/admin` back office). See `server/README.md`.

@@ -2,16 +2,67 @@
 // changing a vendor layout, the furniture fitting rules or the room cameras.
 import { buildCatalog } from "./catalog/catalog";
 import { doorLeafTip, interiorOf, itemPoint, itemRect, type Rect } from "./catalog/interior";
-import { doorways, roomShot } from "./viewer/Inside";
+import { doorways, floorTop, roomShot } from "./viewer/Inside";
+import { buildInterior } from "./viewer/interiorBuild";
 import { walkingPlan } from "./viewer/walk";
+import { Mesh, MeshBasicMaterial, Raycaster, Vector3 } from "three";
 
-export async function checkInteriors(base = "/") {
+async function loadPlans(base: string) {
   const [cells, apartments] = await Promise.all(["cells.json", "apartments.json"].map(async (file) => {
     const response = await fetch(base + file);
     if (!response.ok) throw new Error(`Cannot load ${file} (${response.status})`);
     return response.json();
   }));
-  const catalog = buildCatalog(cells, apartments);
+  return buildCatalog(cells, apartments);
+}
+
+// Slower than the plan checks. Test the actual geometry, since an invisible
+// collision barrier can still leave a view into an unmodelled corridor.
+export async function checkEntranceMeshes(base = "/") {
+  const catalog = await loadPlans(base);
+  const ray = new Raycaster(), material = new MeshBasicMaterial();
+  const issues: string[] = [];
+  let hits = 0;
+  try {
+    for (const [i, apt] of catalog.apartments.entries()) {
+      if (i % 6 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      const entries = doorways(catalog, apt).filter((d) => d.rooms.includes(-1));
+      if (entries.length !== 1) {
+        issues.push(`${apt.id} expected one entrance`);
+        continue;
+      }
+      const { mid: [x, y], door: { swing: [dx, dy], width } } = entries[0];
+      const top = floorTop(catalog, apt);
+      const built = buildInterior(catalog, apt, top);
+      try {
+        const geometry = built.geoms.get("entrance");
+        if (!geometry) {
+          issues.push(`${apt.id} missing entrance mesh`);
+          continue;
+        }
+        const mesh = new Mesh(geometry, material);
+        const direction = new Vector3(-dx, -dy, 0);
+        for (const f of [-0.41, 0, 0.41]) for (const z of [0.15, 1.52, 1.99]) {
+          ray.set(new Vector3(x + 0.6 * dx + f * width * dy, y + 0.6 * dy - f * width * dx, top + z), direction);
+          const [hit] = ray.intersectObject(mesh);
+          // The near face of the 60 mm door is 570 mm from the probe.
+          if (!hit || Math.abs(hit.distance - 0.57) > 0.02) issues.push(`${apt.id} entrance gap at ${f}, ${z} m`);
+          else hits++;
+        }
+      } finally {
+        built.geoms.forEach((g) => g.dispose());
+        built.ceiling.geoms.forEach((g) => g.dispose());
+      }
+    }
+  } finally {
+    material.dispose();
+  }
+  if (issues.length) throw new Error(issues.join("\n"));
+  return { apartments: catalog.apartments.length, hits };
+}
+
+export async function checkInteriors(base = "/") {
+  const catalog = await loadPlans(base);
   const issues: string[] = [];
   const overlap = (a: Rect, b: Rect) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.001 &&
     Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.001;

@@ -245,7 +245,9 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
     let c = mid;
     if (p.to - p.from > 2.2 && towards) {
       const t = along(p.side) ? towards[0] : towards[1];
-      c = t < mid ? p.from + 0.15 + width / 2 : p.to - 0.15 - width / 2;
+      // A turned tower can shift the midpoint by a fraction of a millimetre
+      // after export. Give tied distances the same jamb in every copy.
+      c = t < mid - 0.001 ? p.from + 0.15 + width / 2 : p.to - 0.15 - width / 2;
     }
     const [a, b] = ends(p, c - width / 2, c + width / 2);
     const n = NORMAL[p.side];
