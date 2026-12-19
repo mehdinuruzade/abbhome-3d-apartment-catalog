@@ -20,10 +20,12 @@ import { FloorPicker } from "./ui/FloorPicker";
 import { prefetchModel, useModelDownload } from "./ui/Loader";
 import { InsideControls, MiniPlan } from "./ui/InsidePanel";
 import { Tooltip } from "./ui/Tooltip";
-import { AvailabilityGrid } from "./ui/AvailabilityGrid";
+import { AvailabilityGrid, type GridPosition } from "./ui/AvailabilityGrid";
 import { ModuleBar, type Module } from "./ui/ModuleBar";
 import { LocationMap } from "./ui/LocationMap";
 import { ApplyFlow, mockUser, type CatalogUser, type PurchaseRoute } from "./ui/ApplyFlow";
+import { usePanelFocus } from "./ui/usePanelFocus";
+import { useCatalogRoute } from "./useCatalogRoute";
 import { useUrlParam } from "./useUrlParam";
 import { SHOT_KEY } from "./ui/brochureKey";
 import { masterplanImage, useLevels } from "./levels/renders";
@@ -56,8 +58,10 @@ export interface ApartmentCatalogProps {
   onEnquire?: (apt: Apartment, route: PurchaseRoute, user: CatalogUser) => void;
   /** Where applications go without `onEnquire` (JSON POST). Default: <apiUrl>leads when that API answers. */
   enquiryUrl?: string | null;
-  /** The language, set by the host (otherwise the visitor's choice, then the browser's). */
+  /** The language, set by the host (otherwise the visitor's choice, then Azerbaijani). */
   lang?: Lang;
+  /** Let the standalone demo handle browser Back and Forward. Off for embeds. */
+  browserHistory?: boolean;
   /** An apartment was opened (or closed, null) in the catalog. */
   onApartmentChange?: (apt: Apartment | null) => void;
 }
@@ -75,7 +79,7 @@ const BuildingViewer = lazy(() => loadScene().then((m) => ({ default: m.Building
  *  loading screen covers it until the model is in the scene. With
  *  `?brochure=<id>` in the address it shows that apartment's printable page. */
 export function ApartmentCatalog(props: ApartmentCatalogProps) {
-  useEffect(() => { if (props.lang) setLang(props.lang); }, [props.lang]);
+  useEffect(() => { if (props.lang) setLang(props.lang, true); }, [props.lang]);
   const brochure = useMemo(() => new URLSearchParams(location.search).get("brochure"), []);
   return brochure ? <BrochurePage {...props} id={brochure} /> : <CatalogLoader key={JSON.stringify([props.dataUrl, props.sharedUrl, props.modelUrl])} {...props} />;
 }
@@ -175,7 +179,7 @@ function tellHost(type: "enquire" | "open", apt: Apartment) {
   }, PARENT_ORIGIN!);
 }
 
-type HostProps = Pick<ApartmentCatalogProps, "user" | "onLoginRequired" | "onEnquire" | "onApartmentChange">;
+type HostProps = Pick<ApartmentCatalogProps, "browserHistory" | "user" | "onLoginRequired" | "onEnquire" | "onApartmentChange">;
 
 function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   catalog: Catalog; modelUrl: string; host: HostProps; api: string | null; enquiryUrl: string | null;
@@ -203,7 +207,6 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   }, [catalog, api]);
   useEffect(() => track("session_started"), []);
   // Applying: the apartment, and who is logged in: the host's user, or in the standalone demo a mock one.
-  const [applying, setApplying] = useState<Apartment | null>(null);
   const [demoUser, setDemoUser] = useState<CatalogUser | null>(mockUser);
   const hostLogin = host.user !== undefined;
   const user = hostLogin ? host.user ?? null : demoUser;
@@ -214,13 +217,16 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const [listHover, setListHover] = useState<Apartment | null>(null);
   // A tower or floor pointed at in the floor list: shown on the building like a hover there.
   const [stripHover, setStripHover] = useState<Hover | null>(null);
-  const [selectedId, setSelectedId] = useUrlParam("apt");
-  const [floorParam, setFloorParam] = useUrlParam("floor");
-  const [towerParam, setTowerParam] = useUrlParam("tower");
+  const { route, navigate, back } = useCatalogRoute(!!host.browserHistory);
+  const { tower: towerParam, floor: floorParam, apt: selectedId, inside: insideParam, panel } = route;
+  const root = usePanelFocus(panel);
+  const comparing = panel === "compare";
+  const searching = panel === "search";
+  const locating = panel === "location";
+  const gridPosition = useRef<GridPosition | null>(null);
+  const grid = panel === "browse" || panel === "walk" ? panel : null;
   const [timeParam, setTimeParam] = useUrlParam("time");
   const [viewParam, setViewParam] = useUrlParam("view");
-  const [comparing, setComparing] = useState(false);
-  const [insideParam, setInsideParam] = useUrlParam("inside");
   const [finishParam, setFinishParam] = useUrlParam("finish");
 
   // Day or night. (The sun study is gone: the developer doesn't publish which
@@ -232,6 +238,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const [showStatus, setShowStatus] = useState(false);
 
   const selected = (selectedId && catalog.apartmentById.get(selectedId)) || null;
+  const applying = panel === "apply" ? selected : null;
   // Inside the selected apartment: `?inside=dollhouse`, `balcony` or a room's index.
   const inside: InsideMode | null = GPU === "none" || !selected || !selected.rooms.length || insideParam === null ? null
     : insideParam === "dollhouse" ? "dollhouse"
@@ -245,9 +252,9 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const can3d = GPU !== "none";
   const three = can3d || levels === null;
   const setInside = useCallback((m: InsideMode | null) => {
-    setInsideParam(m === null ? null : String(m));
+    navigate({ inside: m === null ? null : String(m) });
     setHover(null);
-  }, [setInsideParam]);
+  }, [navigate]);
   const insideRef = useRef(inside);
   insideRef.current = inside;
 
@@ -301,14 +308,11 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const favourites = useFavourites();
   const saved = useMemo(() => favourites.flatMap((id) => catalog.apartmentById.get(id) ?? []), [catalog, favourites]);
   const preset = (CAMERA_PRESETS as string[]).includes(viewParam ?? "") ? viewParam as CameraPreset : null;
-  // The availability grid (opened to pick an apartment to look inside, or not), and the Location module.
-  const [grid, setGrid] = useState<null | "browse" | "inside">(null);
-  const [locating, setLocating] = useState(false);
   // A step inside still waiting is called off when the visitor turns to
   // something else meanwhile (the floor, another tower, the map, the grid, the
   // Apply flow, a comparison): it would otherwise pull them in later. Turning
   // the camera is not something else (it only clears a camera preset).
-  const elsewhere = `${floorParam}|${towerParam}|${locating}|${grid}|${applying?.id ?? ""}|${comparing}`;
+  const elsewhere = `${floorParam}|${towerParam}|${panel}`;
   const askedFrom = useRef<string | null>(null);
   useEffect(() => {
     if (!opening) { askedFrom.current = null; return; }
@@ -322,7 +326,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // onEnquire, or posts it to enquiryUrl. With neither, no button.
   const enquire = inHost && !onEnquire
     ? (apt: Apartment) => { track("enquiry_started", apt.id, "host"); tellHost("enquire", apt); }
-    : onEnquire || enquiryUrl ? (apt: Apartment) => setApplying(apt) : undefined;
+    : onEnquire || enquiryUrl ? () => navigate({ panel: "apply" }) : undefined;
   const submitApplication = useCallback(async (apt: Apartment, route: PurchaseRoute, who: CatalogUser) => {
     if (onEnquire) {
       onEnquire(apt, route, who);
@@ -373,34 +377,22 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // ---- moving between levels: complex, tower, floor, apartment
   const floorRef = useRef(floor);
   floorRef.current = floor;
-  const select = useCallback((apt: Apartment) => {
-    setSelectedId(apt.id);
-    setTowerParam(apt.tower);
-    if (floorRef.current !== null) setFloorParam(String(apt.floor));   // floor view follows to its floor
+  const select = useCallback((apt: Apartment, balcony = false) => {
+    navigate({ apt: apt.id, tower: apt.tower, inside: balcony ? "balcony" : null,
+      floor: floorRef.current === null ? null : String(apt.floor) });
     setListHover(null);
-    setInsideParam(null);
-  }, [setSelectedId, setTowerParam, setFloorParam, setInsideParam]);
+  }, [navigate]);
   const focusTower = useCallback((id: string | null) => {
-    setInsideParam(null);
-    setSelectedId(null);
-    setTowerParam(id);
-    setFloorParam(null);
-  }, [setSelectedId, setTowerParam, setFloorParam, setInsideParam]);
+    navigate({ tower: id, floor: null, apt: null, inside: null });
+  }, [navigate]);
   const showFloor = useCallback((n: number | null, id?: string) => {
-    setInsideParam(null);
-    if (id) setTowerParam(id);
-    setFloorParam(n === null ? null : String(n));
-  }, [setTowerParam, setFloorParam, setInsideParam]);
-  const pickFloor = useCallback((n: number | null) => {
-    if (selected && selected.floor !== n) setSelectedId(null);
-    showFloor(n);
-  }, [selected, setSelectedId, showFloor]);
-  const back = useCallback(() => {
-    if (inside !== null) setInside(inside === "dollhouse" ? null : "dollhouse");
-    else if (selected) setSelectedId(null);
-    else if (floor !== null) setFloorParam(null);
-    else if (tower !== null) focusTower(null);
-  }, [inside, setInside, selected, floor, tower, setSelectedId, setFloorParam, focusTower]);
+    navigate({ inside: null, apt: null, ...(id && { tower: id }), floor: n === null ? null : String(n) });
+  }, [navigate]);
+  // The details panel can show a cutaway without dismissing the apartment.
+  const showSelectedFloor = (n: number | null, id?: string) => {
+    if (n === null) focusTower(id ?? tower);
+    else navigate({ tower: id ?? tower, floor: String(n) });
+  };
   // The host page can open an apartment without reloading the 3D: postMessage
   // { type: "catalog:show", id: "B-F07-2A" } from PARENT_ORIGIN (others are ignored).
   useEffect(() => {
@@ -434,10 +426,11 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const openTarget = useCallback((h: Hover, kind: PickKind) => {
     if (h.floor === null) focusTower(h.tower);
     else if (kind === "double") {
-      if (h.apt) select(h.apt);
-      if (floorsWithFlats.has(`${h.tower}${h.floor}`)) showFloor(h.floor, h.tower);
+      if (floorsWithFlats.has(`${h.tower}${h.floor}`)) {
+        navigate({ tower: h.tower, floor: String(h.floor), apt: h.apt?.id ?? null, inside: null });
+      }
     } else if (h.apt) select(h.apt);
-  }, [focusTower, select, showFloor, floorsWithFlats]);
+  }, [focusTower, select, navigate, floorsWithFlats]);
   const onPick = useCallback((h: Hover, kind: PickKind, p: PointerInfo, touch: boolean) => {
     // Tapping a tower or a labelled floor plan opens it directly. The small
     // targets on a façade still get a preview to confirm the apartment.
@@ -454,7 +447,9 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   useEffect(() => {
     setPinned(false);
     setHover(null);
-  }, [tower, floor, selected?.id, locating, grid]);
+    setListHover(null);
+    setStripHover(null);
+  }, [tower, floor, selected?.id, panel]);
   const closeTip = () => {
     setPinned(false);
     setHover(null);
@@ -481,11 +476,13 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   // ---- the keyboard: Escape steps back; arrows step floors and apartments.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (applying || typing(e) || e.altKey || e.ctrlKey || e.metaKey || comparing || grid) return;
-      if (locating) {
-        if (e.key === "Escape") setLocating(false);
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (panel) {
+        if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); back(); }
         return;
       }
+      if (typing(e)) return;
+      if (e.target instanceof HTMLElement && e.target.closest(".filters") && e.key.startsWith("Arrow")) return;
       if (e.key === "Escape") {
         if (pinnedRef.current) closeTip();
         else back();
@@ -518,7 +515,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [catalog, sorted, selected, floor, tower, back, select, showFloor, focusTower, floorsWithFlats, comparing, grid, locating, applying]);
+  }, [catalog, sorted, selected, floor, tower, back, select, showFloor, focusTower, floorsWithFlats, panel]);
 
   // ---- counts for the strip and the tooltip
   const counted = useMemo(() => (filtering ? matching : catalog.apartments.filter((a) => a.status === "available")),
@@ -543,35 +540,29 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
     : inside === "balcony" ? t.balconyView : roomName(selected.rooms[inside], t);
   const onInsideRoom = useCallback((i: number) => {
     const apt = insideRef.current !== null && selected;
-    if (apt) setInside(apt.rooms[i].kind === "balcony" ? "balcony" : i);
-  }, [selected, setInside]);
+    if (apt && !panel) setInside(apt.rooms[i].kind === "balcony" ? "balcony" : i);
+  }, [selected, setInside, panel]);
   // ---- the module menu
-  const leaveLocation = () => setLocating(false);
-  const activeModule: Module = grid === "inside" ? "inside" : grid ? "grid" : locating ? "location" : inside !== null ? "inside" : "building";
+  const activeModule: Module = grid === "walk" ? "inside" : grid ? "grid" : locating ? "location" : inside !== null ? "inside" : "building";
   const onModule = (m: Module) => {
-    setGrid(null);
-    if (m !== "location") leaveLocation();
+    gridPosition.current = null;
     if (m === "building") {
+      if (locating) { back(); return; }
       focusTower(null);
       setViewParam(null);
       setReset((n) => n + 1);
     } else if (m === "grid") {
-      setGrid("browse");
+      navigate({ panel: "browse" });
     } else if (m === "inside") {
-      // Into the open apartment; without one, the grid to choose it from.
       if (selected && selected.rooms.length) enterInside(selected, inside ?? "dollhouse");
-      else setGrid("inside");
-    } else {
-      setInside(null);
-      setLocating(true);
-    }
+      else navigate({ panel: "walk" });
+    } else if (!locating) navigate({ panel: "location" });
   };
-  const openFromGrid = (apt: Apartment) => {
-    const toInside = grid === "inside";
-    setGrid(null);
-    leaveLocation();
+  const openFromGrid = (position: GridPosition) => {
+    gridPosition.current = position;
+    const { apt } = position;
     select(apt);
-    if (toInside && apt.rooms.length) enterInside(apt, "dollhouse");
+    if (grid === "walk" && apt.rooms.length) enterInside(apt, "dollhouse");
   };
   // A balcony floor change selects a real catalog entry, including its
   // status and URL. Never move to a different layout to fill a missing floor.
@@ -581,7 +572,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
   const matchingIds = useMemo(() => (filtering ? new Set(matching.map((a) => a.id)) : null), [filtering, matching]);
 
   return (
-    <div className={["catalog", three && "three-on", selected && inside === null && "details-open", inside !== null && "inside-on", inside === "balcony" && "balcony-on", locating && "locating"]
+    <div ref={root} className={["catalog", three && "three-on", selected && inside === null && "details-open", inside !== null && "inside-on", inside === "balcony" && "balcony-on", locating && "locating"]
       .filter(Boolean).join(" ")}>
       {three ? (
         // If the 3D scene fails (a file that did not arrive), try again, then offer the plans instead of a blank page.
@@ -602,7 +593,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           catalog={catalog} modelUrl={modelUrl} hover={sceneHover} selected={selected}
           highlighted={highlighted} tower={tower} floor={floor} time={time} onHover={onHover} onPick={onPick}
           sunStudy={null} onTower={focusTower} camera={camera}
-          keyboardEnabled={!grid && !comparing && !locating && !applying}
+          keyboardEnabled={!panel}
           inside={inside} finish={finish} onInsideRoom={onInsideRoom} salesVersion={sales}
           prepareInside={prepareInside} previewReady={readyId === selected?.id} onInsideReady={setReadyId}
           poster={levels && inside === null ? masterplanImage() : null}
@@ -617,11 +608,12 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
         tower={tower} floor={floor} selected={selected} onBack={back} legend={highlighted !== null && inside === null}
         inside={insideLabel} onApartment={() => setInside(null)}
         onComplex={() => focusTower(null)} onTower={focusTower}
-        onFloor={(n, id) => { setSelectedId(null); showFloor(n, id); }}
+        onFloor={showFloor}
       />
       <FilterPanel
         catalog={catalog} apartments={catalog.apartments} matching={matching} filters={filters} open={open} onChange={changeFilters}
-        showStatus={showStatus} onShowStatus={setShowStatus} saved={saved} onCompare={() => setComparing(true)}
+        showStatus={showStatus} onShowStatus={setShowStatus} saved={saved} onCompare={() => navigate({ panel: "compare" })}
+        sheetOpen={searching} onSheetOpen={() => navigate({ panel: "search" })} onSheetClose={back}
         onShowResults={() => {
           closeTip();
           setListHover(null);
@@ -632,8 +624,9 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
         onHoverApartment={setListHover} onSelect={select} selectedId={selected?.id ?? null}
         fold={inside !== null || (!!selected && innerWidth <= 1180)}
       />
+      {searching && <div className="search-backdrop" onClick={back} />}
       {inside !== "balcony" && <FloorPicker
-        catalog={catalog} tower={tower} onTower={focusTower} floor={floor} onChange={pickFloor}
+        catalog={catalog} tower={tower} onTower={focusTower} floor={floor} onChange={showFloor}
         openFloor={selected && selected.tower === tower ? selected.floor : null}
         counted={counted} countText={filtering ? t.matching : t.available} onPreview={previewStrip}
       />}
@@ -642,7 +635,7 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
         onReset={() => { setViewParam(null); setReset((n) => n + 1); }} onNorth={() => setNorth((n) => n + 1)} needle={needle}>
         {inside !== null && selected ? (
           <InsideControls apt={selected} balconies={balconies}
-            onBalconyChange={(apt) => { select(apt); setInside("balcony"); }}
+            onBalconyChange={(apt) => select(apt, true)}
             night={time === "night"} toggleNight={() => setTimeParam(time === "night" ? null : "night")}
             mode={inside} onMode={setInside} onReset={() => setReset((n) => n + 1)} finish={finish}
             onFinish={(f) => setFinishParam(f === "dark" ? "dark" : null)} onLeave={() => setInside(null)} />
@@ -658,7 +651,8 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
       {selected && inside === null && (
         <DetailsPanel
           catalog={catalog} apt={selected} inFloorView={!three || (floor === selected.floor && tower === selected.tower)}
-          onClose={() => setSelectedId(null)} onShowFloor={three ? showFloor : () => focusTower(selected.tower)} onEnquire={enquire} onSelect={select}
+          bigPlan={panel === "plan"} onPlanOpen={() => navigate({ panel: "plan" })}
+          onClose={back} onShowFloor={three ? showSelectedFloor : () => focusTower(selected.tower)} onEnquire={enquire} onSelect={select}
           onInside={can3d ? (m) => enterInside(selected, m) : undefined} opening={opening?.id === selected.id ? opening.mode : null}
           onBrochure={openBrochure}
         />
@@ -666,11 +660,10 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
       {applying && (
         <ApplyFlow apt={applying} user={user} onMockUser={setDemoUser} closeWhenSent={!!onEnquire}
           onLoginRequired={hostLogin ? (apt) => onLoginRequired?.(apt) : undefined}
-          onSubmit={(route, who) => submitApplication(applying, route, who)} onClose={() => setApplying(null)} />
+          onSubmit={(route, who) => submitApplication(applying, route, who)} onClose={back} />
       )}
       {comparing && (
-        <ComparePanel catalog={catalog} apartments={saved} onClose={() => setComparing(false)}
-          onSelect={(a) => { setComparing(false); select(a); }} />
+        <ComparePanel catalog={catalog} apartments={saved} onClose={back} onSelect={select} />
       )}
       {hover && pointer && !listHover && (
         <Tooltip catalog={catalog} hover={hover} x={pointer.x} y={pointer.y} available={availableIn(hover)} pinned={pinned}
@@ -678,11 +671,11 @@ function CatalogView({ catalog, modelUrl, host, api, enquiryUrl }: {
           onOpenFloor={() => { closeTip(); if (hover.floor !== null) showFloor(hover.floor, hover.tower); }} />
       )}
       <ModuleBar can3d={can3d} active={activeModule} onModule={onModule} />
-      {locating && <LocationMap catalog={catalog} onClose={leaveLocation} />}
+      {locating && <LocationMap catalog={catalog} onClose={back} />}
       {grid && (
-        <AvailabilityGrid catalog={catalog} matching={matchingIds} selectedId={selected?.id ?? null} forInside={grid === "inside"}
-          tower={selected?.tower ?? tower}
-          onOpen={openFromGrid} onClose={() => setGrid(null)} />
+        <AvailabilityGrid resume={gridPosition.current} catalog={catalog} matching={matchingIds} selectedId={selected?.id ?? null} forInside={grid === "walk"}
+          tower={tower} floor={floor} onClear={() => changeFilters(open)}
+          onOpen={openFromGrid} onClose={back} />
       )}
       {three && hint && !TOUCH && !locating && <p className="hint">{hint}</p>}
       {three && touchHint && !tower && inside === null && !locating && !selected && !grid && (

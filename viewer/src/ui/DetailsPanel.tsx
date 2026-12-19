@@ -14,6 +14,8 @@ interface Props {
   catalog: Catalog;
   apt: Apartment;
   inFloorView: boolean;
+  bigPlan: boolean;
+  onPlanOpen: () => void;
   onClose: () => void;
   onShowFloor: (floor: number | null, tower?: string) => void;
   onEnquire?: (apt: Apartment) => void;
@@ -58,11 +60,10 @@ const Icon = ({ name }: { name: keyof typeof ICONS }) => <svg viewBox="0 0 24 24
  *  (which opens large), its rooms, the same layout on other floors and where it
  *  sits on the floor. Apply, the PDF and the link stay at the foot. On a phone
  *  it is a sheet: half open at first, the handle (or a scroll) opens it fully. */
-export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, onEnquire, onSelect, onInside, opening = null, onBrochure }: Props) {
+export function DetailsPanel({ catalog, apt, inFloorView, bigPlan, onPlanOpen, onClose, onShowFloor, onEnquire, onSelect, onInside, opening = null, onBrochure }: Props) {
   const t = useT();
   const lang = useLang();
   const [copied, setCopied] = useState(false);
-  const [bigPlan, setBigPlan] = useState(false);
   // The furnished render of this apartment's type, or the drawn plan where there is none.
   const levels = useLevels();
   const rendered = !!levels?.units[apt.type];
@@ -183,9 +184,9 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
           <section className="details-section">
             <div className="section-head">
               <h3>{t.plan}</h3>
-              <button className="ghost small" onClick={() => setBigPlan(true)}><Icon name="expand" />{t.enlargePlan}</button>
+              <button className="ghost small" onClick={onPlanOpen}><Icon name="expand" />{t.enlargePlan}</button>
             </div>
-            <button className="plan-frame" onClick={() => setBigPlan(true)} aria-label={t.enlargePlan}>
+            <button className="plan-frame" onClick={onPlanOpen} aria-label={t.enlargePlan}>
               {rendered ? <UnitRender levels={levels!} catalog={catalog} apt={apt} />
                 : <ApartmentPlan catalog={catalog} apt={apt} key={lang} />}
             </button>
@@ -247,15 +248,15 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
       </footer>
 
       {bigPlan && apt.rooms.length > 0 && createPortal(
-        <div className="dialog-backdrop plan-dialog" onClick={() => setBigPlan(false)}
-          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setBigPlan(false); } }}>
-          <div className="panel big-plan" role="dialog" aria-modal="true" aria-label={t.planOf(apt.number)} onClick={(e) => e.stopPropagation()}>
+        <div className="dialog-backdrop plan-dialog" onClick={onClose}
+          onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+          <div className="panel big-plan" tabIndex={-1} role="dialog" aria-modal="true" aria-label={t.planOf(apt.number)} onClick={(e) => e.stopPropagation()}>
             <header>
               <div>
                 <p className="eyebrow">{t.eyebrow(apt.tower, apt.floor, apt.type)}</p>
                 <h2>{t.apartment(apt.number)} · {formatArea(apt.area_m2)}</h2>
               </div>
-              <button className="icon" autoFocus onClick={() => setBigPlan(false)} aria-label={t.close}>×</button>
+              <button className="icon" onClick={onClose} aria-label={t.close}>×</button>
             </header>
             {rendered ? <UnitRender levels={levels!} catalog={catalog} apt={apt} />
               : <ApartmentPlan catalog={catalog} apt={apt} key={`big-${lang}`} />}

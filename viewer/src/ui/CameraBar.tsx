@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../i18n";
 import { CAMERA_PRESETS, type CameraPreset } from "../viewer/shared";
 
@@ -24,13 +24,34 @@ interface Props {
 export function CameraBar({ preset, onPreset, onReset, onNorth, needle, floorView, night, onNight, children }: Props) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (e: Event) => {
+      if (!bar.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpen(false);
+      bar.current?.querySelector<HTMLButtonElement>(".views-toggle")?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const label: Record<CameraPreset, string> = { front: t.front, back: t.rear, top: t.top, courtyard: t.courtyard };
   const pick = (go: () => void) => () => {
     go();
     setOpen(false);
   };
   return (
-    <div className={["panel camera-bar", children ? "with-controls" : "", open ? "open" : ""].filter(Boolean).join(" ")}
+    <div ref={bar} className={["panel camera-bar", children ? "with-controls" : "", open ? "open" : ""].filter(Boolean).join(" ")}
       role="toolbar" aria-label={t.camera}>
       <button className="compass-button" onClick={onNorth} aria-label={t.compass} title={t.compass}>
         <svg viewBox="0 0 40 40" aria-hidden="true">

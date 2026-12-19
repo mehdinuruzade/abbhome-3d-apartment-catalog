@@ -25,6 +25,14 @@ Use this guide when starting a vendor model, changing a shared layout or prepari
 | Door placement changed in rotated copies | Fit the layout in local coordinates, then transform it back. Treat sub-millimetre distance differences as ties. This fixed bedroom doors in 26 Tower C units of types 1A and 1D. | Run the plan comparison below. Check both hinge side and latch position after rotation. |
 | Room changes interrupted walking | Track the current room from the camera position. Update the mini plan, room selector and URL together. A physical crossing keeps the camera pose. An explicit room choice can use a preset. | Hold W through a door and S to return. Check sideways movement, corners, focus loss and Escape. A wall, railing or closed door must stop movement. |
 
+## Buyer navigation checks
+
+- Open a clean session with an English browser locale and verify Azerbaijani on the loading screen, page title and controls. Test an explicit language link, switch languages and refresh.
+- On a phone, try an unknown number, a single match such as B-406 and a broad search. Open a home beyond the first 24 results. Back should restore the list at the same position. Save two homes and check that prices, status and removal controls fit on screen.
+- From a floor, open availability and change to plan view. Check that the correct floor remains selected. Filter to another tower and check its room and availability counts. The matching cell must be visible and tappable.
+- Visit a room, open the map and return. Verify that the room stays selected. Test Back, Forward, Exit and Escape, including while a plan or application is open. Keep the background controls inactive while a dialog is visible. Use a mock endpoint to test submission.
+- The standalone demo owns browser history. Keep the host in control when embedding the viewer. Share the apartment URL without temporary panels or buyer details.
+
 ## 3. Validate room use and circulation
 
 1. **Keep the original plan.** Green retains the source rooms in `data/typical_floor_plan.json`. Its optional `demo_rooms` converts the one-room layouts 1A–1D into a living room with kitchenette and a separate bedroom in the former kitchen. This is a proposed arrangement. Preserve the vendor's listing category, total and balcony area. Confirm partitions, plumbing, ventilation and usable areas before presenting any conversion as approved.

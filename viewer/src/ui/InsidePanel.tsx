@@ -18,10 +18,14 @@ export function InsideControls({ apt, balconies, onBalconyChange, night, toggleN
     <>
       <button aria-pressed={mode === "dollhouse"} onClick={() => onMode("dollhouse")}>{t.dollhouse}</button>
       <label className="choose-room">
-        <span aria-hidden="true">{typeof mode === "number" ? `${apt.rooms[mode].area_m2.toFixed(1)} m²` : t.roomsLegend}</span>
+        <span aria-hidden="true">{t.roomsLegend}</span>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         <select aria-label={t.standIn} value={typeof mode === "number" ? mode : ""}
-          onChange={(e) => e.target.value !== "" && onMode(+e.target.value)}>
+          onChange={(e) => {
+            if (e.target.value === "") return;
+            onMode(+e.target.value);
+            if (!e.target.matches(":focus-visible")) e.target.blur();
+          }}>
           <option value="" disabled>{t.standIn}…</option>
           {apt.rooms.map((r, i) => r.kind !== "balcony" && (
             <option key={i} value={i}>{roomName(r, t)} · {r.area_m2.toFixed(1)} m²</option>

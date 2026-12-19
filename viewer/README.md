@@ -100,8 +100,9 @@ below for every control).
     to small); the choice is remembered in the browser.
   - The matching apartments are tinted on the building, and the floor list shows
     which are available or matching on each floor.
-  - On a phone the open panel is a sheet that ends in **Show N apartments on the
-    building**, which folds it away.
+  - On a phone **Results** shows the matching list and **Building** highlights
+    those homes in 3D. One match opens directly and zero matches offers a reset.
+    Returning from a home restores the filters, list size and scroll position.
 - Landmarks and street names (`src/viewer/Landmarks.tsx`, from `landmarks.json`):
   - Each landmark is outlined on its roof in its own colour, with a pole and a
     card above. The card shows an icon, the English and Azerbaijani names, and
@@ -150,7 +151,7 @@ Screenshots are in `renders/marygold-ideas/`.
   buttons: each module has an icon and a label. On phones the menu spans the
   bottom edge, and it gives way to the details sheet, the sun study and the
   inside view.
-  - **Building:** back to the whole complex.
+  - **Building** returns to the complex. From the map it resumes the previous view.
   - **Availability:** the grid, see below.
   - **Sun:** the sun study.
   - **Inside:** into the open apartment, or with none open, the grid to choose one.
@@ -160,7 +161,9 @@ Screenshots are in `renders/marygold-ideas/`.
   floor, coloured by status. Each cell shows the number and the price in
   thousands (or the type when the price is on request).
   - **Tower tabs** (All towers, A, B, C, with available counts) open on the
-    tower in focus. Phones show one tower at a time.
+    tower in focus or one with matching apartments. Phones start with one tower.
+    Floor plan follows the current floor or the last apartment preview.
+    Counts reflect both the search filters and the room chips.
   - **Room chips** (Any, 1-, 2-, 3-room) fade the others, on top of the filters.
   - Hovering or focusing a cell shows its plan and facts underneath, with an
     **Open apartment** button (**Look inside** when chosen from Inside); a click
@@ -227,9 +230,12 @@ Screenshots are in `renders/marygold-ideas/`.
 ## Finding your way
 
 - **Breadcrumb** (`src/ui/Breadcrumb.tsx`), top centre: `Complex › Tower B ›
-  Floor 7 › B-703`. Every step but the last goes back to it; **Back** and
-  Escape step up one level. The language switch sits at its end. On phones only
-  the last two steps show.
+  Floor 7 › B-703`. Earlier steps go directly to that level. The standalone
+  demo uses browser Back and Forward for selections, search, comparisons,
+  plans, the map and the application dialog. Walking across a room boundary
+  updates the URL in place. **Back** and Escape return to the previous step.
+  A fresh link steps up the building hierarchy. The language switch sits at
+  the end of the breadcrumb. On phones only the last two steps show.
 - **Picking** (`FacadeLayer` in `BuildingViewer.tsx`): in the complex view a
   click on a tower focuses it (apartments are too small to pick from that far).
   Towers other than the focused one stay pickable as a whole. The pick targets
@@ -278,7 +284,7 @@ The address bar keeps the state, so a copied link opens the same view:
 | `time` | `night` | night (day if absent) |
 | `study` | `2026-06-21T18:30` | sun study on that date and time (the time is written when the clock stops) |
 | `view` | `front`, `back`, `top`, `courtyard` | camera preset; dropped as soon as the camera is moved by hand |
-| `lang` | `az`, `en`, `ru` | language (otherwise the last one chosen, then the browser's) |
+| `lang` | `az`, `en`, `ru` | language (otherwise the last one chosen, then Azerbaijani) |
 | `inside` | `dollhouse`, `balcony`, `2` | inside the open apartment: the dollhouse, the balcony, or standing in room 2 (its index in `rooms`) |
 | `finish` | `dark` | the dark finishing package inside (light if absent) |
 
@@ -465,7 +471,8 @@ import "./catalog-viewer/styles.css";
 | `sharedUrl` | The shared kit's folder (trees, cars, furniture, interior textures, sky, decoder), the same for every project. Default: `dataUrl`. |
 | `modelUrl` | Only to host the model elsewhere (default `<dataUrl>building.glb`). |
 | `apiUrl` | The live data API (below); `null` for read-only. |
-| `lang` | Sets the language (otherwise the visitor's choice, then the browser's). |
+| `lang` | Sets the language (otherwise the visitor's choice, then Azerbaijani). |
+| `browserHistory` | Enables browser Back and Forward in the standalone demo. Leave this off in an embed so the host controls navigation. |
 | `user` | The logged-in ABB Home user (`{ id, name }`), or `null`. Pass it (even as `null`) whenever the site manages login: the mock login is used only when it is left out. |
 | `onLoginRequired(apt)` | Apply was pressed while logged out: open the site's login. When the visitor is in, update `user`; the Apply flow, still open, carries on to the cash or mortgage choice. |
 | `onEnquire(apt, route, user)` | The application, once the visitor chose `"cash"` or `"mortgage"`. The dialog closes and the site takes it from there. |
@@ -503,6 +510,11 @@ the catalog's origin if it is on another domain):
   analytics above). `../server/index.mjs` is a working reference.
 
 ## Languages
+
+First visits default to Azerbaijani, including on English and Russian devices.
+A valid `?lang=` link takes priority over the saved choice. Changing the
+language updates that link and remembers the choice in `catalog-lang`.
+A host-provided language takes priority without changing that preference.
 
 Every string the UI shows is in `src/i18n.ts`: one dictionary per language
 (`en` sets the shape, `az` and `ru` must match it), with functions where a

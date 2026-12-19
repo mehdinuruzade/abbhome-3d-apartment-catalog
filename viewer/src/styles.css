@@ -1316,3 +1316,42 @@ button.room-go small { white-space: nowrap; }
   .apt-label, .room-label { animation: plan-in 170ms 290ms ease-out backwards; }
   .door-marker { animation: plan-in 170ms ease-out; }
 }
+
+/* Search and results share a sheet on compact screens. Keep the two
+   destinations reachable without scrolling past the entire results list. */
+.search-actions { display: none; }
+.search-backdrop { position: absolute; inset: 0; z-index: 34; background: #10203950; }
+.catalog .filters.sheet { z-index: 35; }
+.filters.sheet .search-actions { display: flex; gap: 8px; padding: 6px 10px 10px; }
+.filters.sheet .search-actions button { min-height: 46px; padding: 8px 12px; border-radius: 16px; font-weight: 650; }
+.filters.sheet .show-results { display: block; flex: 1; }
+.filters.sheet .building-results { background: var(--control); color: var(--accent); min-width: 30%; }
+.filters.sheet.list-only .filter-body > :is(fieldset,.switch,.more-filters,.clear-filters) { display: none; }
+.filters.sheet .filter-body { overscroll-behavior: contain; }
+.filters.sheet .filter-body .results { max-height: none; overflow: visible; }
+.filters.sheet .results-empty { font-size: 14px; padding: 12px 0; }
+.availability .reset-grid { align-self: center; font-size: 13px; min-height: 40px; max-width: 32%; }
+.availability .grid-cell:not(.dim) { scroll-margin-block: 20px; }
+.dialog-backdrop { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.dialog-backdrop .panel { box-sizing: border-box; }
+.compare .link { min-height: 34px; }
+.compare td .link span { font-size: 18px; }
+@media (max-width: 719px) {
+  .compare table, .compare tbody { display: block; }
+  .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .compare tr {
+    display: grid; grid-template-columns: 1fr 1fr 1.2fr 40px; align-items: center;
+    padding: 8px 2px 14px; row-gap: 8px; border-top: 1px solid var(--panel-border);
+  }
+  .compare td { padding: 0; border: none; }
+  .compare td:first-child { grid-column: span 2; }
+  .compare td:first-child .link { font-size: 16px; min-height: 40px; }
+  .compare td:nth-child(6) { grid-column: 3; grid-row: 1; }
+  .compare td:last-child { grid-column: 4; grid-row: 1; }
+  .compare td:last-child .icon { width: 40px; height: 40px; }
+  .compare td:nth-child(4), .compare td:nth-child(5) { grid-column: span 2; }
+  .compare td:nth-child(5) { grid-column: 1 / -1; font-weight: 700; font-size: 15px; }
+  .compare [data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+  .dialog-backdrop .apply { max-height: 100%; }
+  .apply-body input:not([type="radio"]) { font-size: 16px; }
+}

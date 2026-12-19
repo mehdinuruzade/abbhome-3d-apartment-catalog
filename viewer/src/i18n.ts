@@ -10,6 +10,7 @@ export type Lang = "az" | "en" | "ru";
 export const LANGS: Lang[] = ["az", "en", "ru"];
 
 const en = {
+  catalogTitle: "Apartment catalog",
   locale: "en-GB",
   langName: "English",
   project: "Residential complex",
@@ -332,6 +333,7 @@ const en = {
 export type Strings = typeof en;
 
 const az: Strings = {
+  catalogTitle: "Mənzil kataloqu",
   locale: "az-Latn-AZ",
   langName: "Azərbaycanca",
   project: "Yaşayış kompleksi",
@@ -399,7 +401,7 @@ const az: Strings = {
   floorLegend: "Mərtəbə",
   areaLegend: "Sahə, m²",
   statusLegend: "Vəziyyət",
-  any: "Hər hansı",
+  any: "Hamısı",
   to: "–",
   lowestFloor: "Ən aşağı mərtəbə",
   highestFloor: "Ən yuxarı mərtəbə",
@@ -484,7 +486,7 @@ const az: Strings = {
 
   viewInside: "İçəridən bax",
   viewBalcony: "Eyvandan mənzərə",
-  inside: "İçəri",
+  inside: "İnteryer",
   dollhouse: "Maket",
   balconyView: "Eyvan",
   simulatedView: "Təxmini görüntü",
@@ -570,9 +572,9 @@ const az: Strings = {
   brochureApply: "Bu mənzilə 3D-də baxın və ABB Home-da müraciət edin",
   modules: "Görünüşlər",
   modBuilding: "Bina",
-  modGrid: "Mövcudluq",
+  modGrid: "Mənzillər",
   modSun: "Günəş",
-  modInside: "İçəri",
+  modInside: "İnteryer",
   modLocation: "Ərazi",
   gridHint: "Mənzilə baxmaq üçün üzərinə gətirin, açmaq üçün klikləyin.",
   gridPoint: "Planını görmək üçün mənzilin üzərinə gətirin.",
@@ -635,6 +637,7 @@ const az: Strings = {
 };
 
 const ru: Strings = {
+  catalogTitle: "Каталог квартир",
   locale: "ru-RU",
   langName: "Русский",
   project: "Жилой комплекс",
@@ -960,17 +963,17 @@ function initial(): Lang {
     const kept = localStorage.getItem(KEY);
     if (isLang(kept)) return kept;
   } catch { /* storage blocked */ }
-  const browser = navigator.language.slice(0, 2);
-  return isLang(browser) ? browser : "en";
+  return "az";
 }
 
 let current: Lang = initial();
 const listeners = new Set<() => void>();
 
-export function setLang(lang: Lang) {
+export function setLang(lang: Lang, fromHost = false) {
   current = lang;
-  try { localStorage.setItem(KEY, lang); } catch { /* storage blocked */ }
-  document.documentElement.lang = lang;
+  if (!fromHost) {
+    try { localStorage.setItem(KEY, lang); } catch { /* storage blocked */ }
+  }
   listeners.forEach((l) => l());
 }
 

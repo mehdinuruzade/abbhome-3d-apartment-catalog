@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import type { Filters } from "../catalog/filters";
 import type { Apartment, Status } from "../catalog/types";
@@ -17,6 +17,9 @@ interface Props {
   showStatus: boolean;
   onShowStatus: (on: boolean) => void;
   onShowResults: () => void;
+  sheetOpen: boolean;
+  onSheetOpen: () => void;
+  onSheetClose: () => void;
   /** Saved apartments, oldest first. */
   saved: Apartment[];
   onCompare: () => void;
@@ -39,22 +42,43 @@ export function FilterPanel(props: Props) {
   const { apartments, matching, filters, open, onChange, showStatus, onShowStatus, saved } = props;
   const t = useT();
   const search = useRef<HTMLInputElement>(null);
-  const [expanded, setExpanded] = useState(() => matchMedia(desktopLayout).matches);
+  const [desktopOpen, setDesktopOpen] = useState(() => matchMedia(desktopLayout).matches);
+  const expanded = props.sheetOpen || desktopOpen;
+  const [tab, setTab] = useState<"find" | "saved">("find");
+  const [listOnly, setListOnly] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const scroll = useRef(0);
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [matching.length, tab]);
+  const toggle = () => {
+    if (props.sheetOpen) props.onSheetClose();
+    else if (matchMedia(desktopLayout).matches) setDesktopOpen(!desktopOpen);
+    else props.onSheetOpen();
+  };
   useEffect(() => {
     const desktop = matchMedia(desktopLayout);
-    const resize = () => setExpanded(desktop.matches && !props.fold);
+    const resize = () => setDesktopOpen(desktop.matches && !props.fold);
     desktop.addEventListener("change", resize);
     return () => desktop.removeEventListener("change", resize);
   }, [props.fold]);
   const chooseApartment = (apt: Apartment) => {
-    if (matchMedia("(max-width: 1180px)").matches) setExpanded(false);
+    if (matchMedia("(max-width: 1180px), (max-height: 500px)").matches) setDesktopOpen(false);
     props.onSelect(apt);
   };
-  const [tab, setTab] = useState<"find" | "saved">("find");
   const [more, setMore] = useState(() => filters.priceMin !== null || filters.priceMax !== null || filters.status !== null);
   useEffect(() => {
-    if (props.fold) setExpanded(false);
-  }, [props.fold]);
+    if (props.fold) setDesktopOpen(false);
+  }, [props.fold, props.selectedId]);
+  // Return from a matching home to the same part of the list, even past page one.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    el.scrollTop = scroll.current;
+  }, [expanded, tab, listOnly]);
+  const toggleList = () => {
+    setListOnly(!listOnly);
+    scroll.current = 0;
+  };
   const roomCounts = [...new Set(apartments.map((a) => a.room_count))].sort((a, b) => a - b);
   const towers = [...new Set(apartments.map((a) => a.tower))].sort();
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
@@ -62,11 +86,14 @@ export function FilterPanel(props: Props) {
   const active = (Object.keys(filters) as (keyof Filters)[]).filter((k) => filters[k] !== open[k])
     .map((k) => (k.startsWith("floor") ? "floor" : k.startsWith("area") ? "area" : k.startsWith("price") ? "price" : k));
   const activeCount = new Set(active).size;
-  const results = <ResultList {...props} onSelect={chooseApartment} list={matching} empty={t.noResults} label={t.results} sortable />;
+  const listProps = { ...props, onSelect: chooseApartment, limit, onMore: () => setLimit(limit + PAGE) };
+  const results = <ResultList {...listProps} list={matching} empty={t.noResults} label={t.results} sortable />;
 
+  const classes = ["panel filters", expanded && "expanded", props.sheetOpen && "sheet", listOnly && "list-only"];
   return (
-    <section className={["panel filters", expanded && "expanded"].filter(Boolean).join(" ")} aria-label={t.find}>
-      <button className="panel-toggle" aria-label={t.find} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    <section className={classes.filter(Boolean).join(" ")} aria-label={t.find}
+      role={props.sheetOpen ? "dialog" : undefined} aria-modal={props.sheetOpen || undefined}>
+      <button className="panel-toggle" aria-label={expanded ? t.close : t.find} aria-expanded={expanded} onClick={toggle}>
         <svg className="search-icon" viewBox="0 0 24 24" aria-hidden="true">
           {expanded ? <path d="M3 7h4m6 0h8M3 17h9m6 0h3M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z" />
             : <><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></>}
@@ -79,16 +106,22 @@ export function FilterPanel(props: Props) {
       </button>
       {expanded && (
         <>
-          <div className="tabs" role="tablist">
-            <button role="tab" aria-selected={tab === "find"} onClick={() => setTab("find")}>
+          <div className="tabs" role="tablist" aria-label={t.find} onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            const other = e.currentTarget.querySelector<HTMLButtonElement>('[aria-selected="false"]');
+            other?.focus();
+            other?.click();
+          }}>
+            <button role="tab" tabIndex={tab === "find" ? 0 : -1} aria-selected={tab === "find"} onClick={() => { setTab("find"); setListOnly(false); scroll.current = 0; }}>
               {t.findTab}{activeCount > 0 && <span className="tab-badge">{activeCount}</span>}
             </button>
-            <button role="tab" aria-selected={tab === "saved"} onClick={() => setTab("saved")}>
+            <button role="tab" tabIndex={tab === "saved" ? 0 : -1} aria-selected={tab === "saved"} onClick={() => { setTab("saved"); scroll.current = 0; }}>
               <span className="heart-mark" aria-hidden="true">♥</span> {t.savedTab(saved.length)}
             </button>
           </div>
           {tab === "find" ? (
-            <div className="filter-body">
+            <div ref={body} className="filter-body" onScroll={(e) => { scroll.current = e.currentTarget.scrollTop; }}>
               <div className="unit-search">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" /></svg>
                 <input ref={search} type="search" placeholder={t.searchApartment} aria-label={t.searchApartment}
@@ -97,6 +130,7 @@ export function FilterPanel(props: Props) {
                   onKeyDown={(e) => {
                     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
                     if (matching.length === 1) chooseApartment(matching[0]);
+                    else if (matching.length && props.sheetOpen) setListOnly(true);
                     e.currentTarget.blur();
                   }} />
                 {filters.query && <button aria-label={t.clearSelection} onClick={() => {
@@ -181,15 +215,28 @@ export function FilterPanel(props: Props) {
               {!filters.query && results}
             </div>
           ) : (
-            <div className="filter-body">
-              <ResultList {...props} onSelect={chooseApartment} list={saved} empty={t.savedNone} label={t.compareTitle} />
+            <div ref={body} className="filter-body" onScroll={(e) => { scroll.current = e.currentTarget.scrollTop; }}>
+              <ResultList {...listProps} list={saved} empty={t.savedNone} label={t.compareTitle} />
               {saved.length > 0 && <button className="primary" onClick={props.onCompare}>{t.compare}</button>}
             </div>
           )}
           {tab === "find" && (
-            <button className="primary show-results" disabled={!matching.length} onClick={() => { setExpanded(false); props.onShowResults(); }}>
-              {t.showOnBuilding(matching.length)}
-            </button>
+            <div className="search-actions">
+              {listOnly && matching.length <= 1 && <button className="building-results" onClick={toggleList}>{t.filters}</button>}
+              {matching.length > 1 && (
+                <button className="building-results" onClick={props.onShowResults} aria-label={t.showOnBuilding(matching.length)}>
+                  {t.modBuilding}
+                </button>
+              )}
+              <button className="primary show-results" onClick={() => {
+                if (!matching.length) { onChange(open); setListOnly(false); search.current?.focus(); }
+                else if (matching.length === 1) chooseApartment(matching[0]);
+                else toggleList();
+              }}>
+                {!matching.length ? t.clearFilters : matching.length === 1 ? `${t.openApartment} · ${matching[0].number}`
+                  : listOnly ? t.filters : `${t.results} (${matching.length})`}
+              </button>
+            </div>
           )}
         </>
       )}
@@ -209,8 +256,8 @@ const PAGE = 24;
 type Sort = "floor" | "price" | "area";
 const SORT_KEY = "catalog-results-sort";
 
-function ResultList({ list: unsorted, empty, label, onHoverApartment, onSelect, selectedId, catalog, sortable }:
-  Props & { list: Apartment[]; empty: string; label: string; sortable?: boolean }) {
+function ResultList({ list: unsorted, empty, label, onHoverApartment, onSelect, selectedId, catalog, sortable, limit, onMore }:
+  Props & { list: Apartment[]; empty: string; label: string; sortable?: boolean; limit: number; onMore: () => void }) {
   const t = useT();
   const [sort, setSort] = useState<Sort>(() => {
     try { return (localStorage.getItem(SORT_KEY) as Sort) || "floor"; } catch { return "floor"; }
@@ -229,13 +276,11 @@ function ResultList({ list: unsorted, empty, label, onHoverApartment, onSelect, 
   const [view, setView] = useState<"cards" | "list">(() => {
     try { return localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards"; } catch { return "cards"; }
   });
-  const [limit, setLimit] = useState(PAGE);
-  useEffect(() => setLimit(PAGE), [list.length]);
   const choose = (v: "cards" | "list") => {
     setView(v);
     try { localStorage.setItem(VIEW_KEY, v); } catch { /* storage blocked */ }
   };
-  if (list.length === 0) return <p className="muted results-empty">{empty}</p>;
+  if (list.length === 0) return <p role="status" className="muted results-empty">{empty}</p>;
   const cards = view === "cards";
   const shown = cards ? list.slice(0, limit) : list;
   const item = (a: Apartment) => ({
@@ -286,7 +331,7 @@ function ResultList({ list: unsorted, empty, label, onHoverApartment, onSelect, 
         ))}
       </ul>
       {cards && limit < list.length && (
-        <button className="link more" onClick={() => setLimit((n) => n + PAGE)}>{t.showMore(Math.min(PAGE, list.length - limit))}</button>
+        <button className="link more" onClick={onMore}>{t.showMore(Math.min(PAGE, list.length - limit))}</button>
       )}
     </div>
   );
