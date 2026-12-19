@@ -1,5 +1,5 @@
 import type { Catalog } from "../catalog/catalog";
-import { interiorOf, itemRect, WALL_THICKNESS, type Point, type Rect } from "../catalog/interior";
+import { doorLeafTip, interiorOf, itemRect, WALL_THICKNESS, type Point, type Rect } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
 
 /** A horizontal slice of the furnished plan. Doorways are already cut out of
@@ -23,10 +23,7 @@ export function walkingPlan(catalog: Catalog, apt: Apartment) {
   const line = ([x, y]: Point, [u, v]: Point, pad: number) =>
     solids.push([Math.min(x, u) - pad, Math.min(y, v) - pad, Math.max(x, u) + pad, Math.max(y, v) + pad]);
   for (const w of walls) line(w.a, w.b, WALL_THICKNESS[w.kind] / 2);
-  for (const { hinge, swing, width } of doors) {
-    line(hinge, [hinge[0] + width * swing[0], hinge[1] + width * swing[1]], 0.035);
-  }
-  if (doors.length) line(doors[0].a, doors[0].b, 0.08);
+  for (const door of doors) line(door.hinge, doorLeafTip(door), door.entrance ? 0.08 : 0.035);
   const roomAt = (x: number, y: number) => apt.rooms.findIndex((room) =>
     room.rects.some(([l, b, r, t]) => x >= l && x <= r && y >= b && y <= t));
   const distanceSq = (x: number, y: number, [l, b, r, t]: Rect) =>

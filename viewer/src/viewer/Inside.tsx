@@ -3,11 +3,11 @@ import { Html, Line } from "@react-three/drei";
 import { useThree, type ThreeEvent } from "@react-three/fiber";
 import {
   CanvasTexture, type Camera, type Group, type Object3D, type Material, Mesh, MeshBasicMaterial, Plane, PlaneGeometry, PMREMGenerator, Scene, type Texture,
-  Vector3, WebGLRenderTarget, type WebGLRenderer,
+  SRGBColorSpace, Vector3, WebGLRenderTarget, type WebGLRenderer,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { cellsOf, roomAnchor, type Catalog } from "../catalog/catalog";
-import { interiorOf, itemPoint, itemRect, type Point, type Rect } from "../catalog/interior";
+import { doorLeafTip, interiorOf, itemPoint, itemRect, type Point, type Rect } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
 import { roomName, useT } from "../i18n";
 import { toWorld } from "./coords";
@@ -99,9 +99,10 @@ export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [n
       target[1] = (my + ky) / 2;
     }
     const obstacles = items.filter((it) => it.kind !== "rug").map((it) => itemRect(it));
-    // Open door leaves are obstacles too, especially at the end of a corridor.
-    const tall = doors.map(({ hinge: [x, y], swing: [dx, dy], width }): Rect =>
-      [Math.min(x, x + dx * width), Math.min(y, y + dy * width), Math.max(x, x + dx * width), Math.max(y, y + dy * width)]);
+    const tall = doors.map((door): Rect => {
+      const [x, y] = door.hinge, [u, v] = doorLeafTip(door);
+      return [Math.min(x, u), Math.min(y, v), Math.max(x, u), Math.max(y, v)];
+    });
     for (const it of items) if (["wardrobe", "fridge", "hall_storage", "shower"].includes(it.kind)) tall.push(itemRect(it));
     let best = -Infinity, eye: Point | undefined;
     for (let u = 0; u <= 8; u++) for (let v = 0; v <= 8; v++) {
@@ -171,6 +172,40 @@ function clear(catalog: Catalog, apt: Apartment, R: Rect, p: [number, number]): 
     }
   }
   return p;
+}
+
+// Mount a depth-tested plaque on the inside face, visible through open
+// doorways but never through a wall. The swing normal points into the hall.
+function EntranceSign({ mid, inward, top }: { mid: Point; inward: Point; top: number }) {
+  const { entrance } = useT();
+  const texture = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#332d28";
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = "#d2b890";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, 500, 116);
+    ctx.fillStyle = "#fffaf0";
+    ctx.font = "600 78px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(entrance, 256, 64, 460);
+    const map = new CanvasTexture(canvas);
+    map.colorSpace = SRGBColorSpace;
+    return map;
+  }, [entrance]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  const [nx, ny] = inward;
+  return (
+    <mesh name={entrance} position={[mid[0] + nx * 0.032, mid[1] + ny * 0.032, top + 1.52]}
+      rotation={[Math.PI / 2, 0, Math.atan2(nx, -ny), "ZXY"]}>
+      <planeGeometry args={[0.44, 0.11]} />
+      <meshBasicMaterial map={texture} toneMapped={false} />
+    </mesh>
+  );
 }
 
 // Hide markers that would be cut in half by the edge of the viewport.
@@ -281,6 +316,7 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hid
   const shadows = useMemo(() => floorShadows(catalog, apt), [catalog, apt]);
   useEffect(() => () => shadows.dispose(), [shadows]);
   const doors = useMemo(() => doorways(catalog, apt), [catalog, apt]);
+  const entry = doors.find(({ door }) => door.entrance);
 
   // Hidden: get everything onto the graphics card in small steps, then say so.
   const root = useRef<Group>(null!);
@@ -306,6 +342,7 @@ export function ApartmentInside({ catalog, apt, mode, finish, night, onRoom, hid
   return (
     <>
       <group ref={root} visible={!hidden}>
+        {walk && entry && <EntranceSign mid={entry.mid} inward={entry.door.swing} top={top} />}
         {[...built.geoms.entries()].map(([mat, geometry]) => (
           <mesh key={`${mat}-${geometry.uuid}`} geometry={geometry} material={materials[mat]}
             castShadow={!SEE_THROUGH.has(mat) && !FLOOR_MATS.has(mat)} receiveShadow

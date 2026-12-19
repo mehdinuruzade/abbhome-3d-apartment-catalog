@@ -1,7 +1,7 @@
 // Development-only catalog check. Run in the Vite browser console after
 // changing a vendor layout, the furniture fitting rules or the room cameras.
 import { buildCatalog } from "./catalog/catalog";
-import { interiorOf, itemPoint, itemRect, type Rect } from "./catalog/interior";
+import { doorLeafTip, interiorOf, itemPoint, itemRect, type Rect } from "./catalog/interior";
 import { doorways, roomShot } from "./viewer/Inside";
 import { walkingPlan } from "./viewer/walk";
 
@@ -19,14 +19,21 @@ export async function checkInteriors(base = "/") {
   for (const apt of catalog.apartments) {
     const { items, doors } = interiorOf(catalog, apt);
     const furniture = items.filter((item) => item.kind !== "rug");
-    const leaves = doors.map(({ hinge: [x, y], width, swing: [sx, sy] }): Rect => {
-      const a = x + sx * width, b = y + sy * width;
+    const leaves = doors.map((door): Rect => {
+      const [x, y] = door.hinge, [a, b] = doorLeafTip(door);
       return [Math.min(x, a), Math.min(y, b), Math.max(x, a), Math.max(y, b)];
     });
     const edges = doorways(catalog, apt);
     const entries = edges.filter((d) => d.rooms.includes(-1));
-    if (entries.length !== 1 || !entries[0].rooms.some((i) => apt.rooms[i]?.kind === "hall")) {
+    if (entries.length !== 1 || !entries[0].door.entrance || doors.filter((d) => d.entrance).length !== 1 ||
+        !entries[0].rooms.some((i) => apt.rooms[i]?.kind === "hall")) {
       issues.push(`${apt.id} missing or ambiguous entrance`);
+    } else {
+      const { door, mid } = entries[0];
+      const [x, y] = doorLeafTip(door);
+      if (Math.hypot((x + door.hinge[0]) / 2 - mid[0], (y + door.hinge[1]) / 2 - mid[1]) > 0.001) {
+        issues.push(`${apt.id} entrance is open`);
+      }
     }
     const walk = walkingPlan(catalog, apt);
     for (const { mid: [x, y], rooms, door: { swing: [dx, dy] } } of edges) {
@@ -111,7 +118,7 @@ export async function checkInteriors(base = "/") {
           issues.push(`${label} studio doorway out of view`);
         }
       }
-      if (leaves.some((leaf) => hit(leaf, 0.13))) issues.push(`${label} camera at open door`);
+      if (leaves.some((leaf) => hit(leaf, 0.13))) issues.push(`${label} camera at door`);
       for (const item of furniture) {
         const rect = itemRect(item);
         if (hit(rect, 0.02)) issues.push(`${label} camera inside ${item.kind}`);

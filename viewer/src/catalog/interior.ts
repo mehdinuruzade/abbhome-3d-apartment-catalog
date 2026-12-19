@@ -18,7 +18,14 @@ export type WallKind = "outer" | "inner" | "window" | "glazing" | "railing";
 export interface Wall { a: Point; b: Point; kind: WallKind }
 
 /** A door opening a..b. The leaf turns on `hinge` and opens 90° along `swing`. */
-export interface Door { a: Point; b: Point; hinge: Point; swing: Point; width: number }
+export interface Door { a: Point; b: Point; hinge: Point; swing: Point; width: number; entrance: boolean }
+
+/** Keep the swing for plan drawings and furniture clearance. In 3D only
+ * the entrance stays shut, with its latch at the opposite jamb. */
+export function doorLeafTip({ a, b, hinge, swing, width, entrance }: Door): Point {
+  if (entrance) return hinge === a ? b : a;
+  return [hinge[0] + width * swing[0], hinge[1] + width * swing[1]];
+}
 
 export type ItemKind =
   | "bed" | "nightstand" | "wardrobe" | "desk" | "chair"
@@ -253,7 +260,8 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
     const main = apt.rooms[into].rects.reduce((r, t) => area(t) > area(r) ? t : r);
     const turn = p.beyond === "core" && main !== bounds;
     const hingeLow = turn ? c < (along(p.side) ? (main[0] + main[2]) / 2 : (main[1] + main[3]) / 2) : c < centre;
-    const door = { a, b, hinge: hingeLow ? a : b, swing, width, span: { ...p, from: c - width / 2, to: c + width / 2 } };
+    const door = { a, b, hinge: hingeLow ? a : b, swing, width, entrance: p.beyond === "core",
+      span: { ...p, from: c - width / 2, to: c + width / 2 } };
     doors.push(door);
     // Keep the leaf's sweep clear, and a step in front on the other side.
     const sweep = (depth: number, dir: Point): Rect => {
@@ -389,7 +397,7 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
   });
 
   const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked, cutWalls).all();
-  return { walls: cutWalls, doors: doors.map(({ a, b, hinge, swing, width }) => ({ a, b, hinge, swing, width })), items };
+  return { walls: cutWalls, doors: doors.map(({ span, ...door }) => door), items };
 }
 
 /** In an apartment with two bathrooms or more, the bathroom that belongs to a

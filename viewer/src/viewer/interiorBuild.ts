@@ -5,7 +5,7 @@ import {
 import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { roomAnchor, type Catalog } from "../catalog/catalog";
-import { interiorOf, itemPoint, type Item, type Rect, type Wall, WALL_THICKNESS as T } from "../catalog/interior";
+import { doorLeafTip, interiorOf, itemPoint, type Item, type Rect, type Wall, WALL_THICKNESS as T } from "../catalog/interior";
 import type { Apartment, Facade } from "../catalog/types";
 import { LOW_POWER } from "./assets";
 import { HEAD, SILL, wallBoxes, type Mat } from "./Interiors";
@@ -266,8 +266,9 @@ function shell(b: Builder, apt: Apartment, walls: Wall[], doors: ReturnType<type
       }
     }
   }
-  // Doors: lintel, lining, architraves both sides, and the leaf, open.
-  doors.forEach(({ a, b: e, hinge, swing, width }, k) => {
+  // Doors: lintel, lining, architraves both sides and the leaf.
+  doors.forEach((door) => {
+    const { a, b: e, hinge, width, entrance } = door;
     const horizontal = Math.abs(a[1] - e[1]) < 1e-3;
     const t = wallThicknessAt(walls, a, horizontal);
     const [lo, hi] = horizontal ? [Math.min(a[0], e[0]), Math.max(a[0], e[0])] : [Math.min(a[1], e[1]), Math.max(a[1], e[1])];
@@ -275,7 +276,7 @@ function shell(b: Builder, apt: Apartment, walls: Wall[], doors: ReturnType<type
     const across = (mat: IMat, u0: number, u1: number, d0: number, d1: number, z0: number, z1: number) => horizontal
       ? b.box(mat, u0, at + d0, z0, u1, at + d1, z1)
       : b.box(mat, at + d0, u0, z0, at + d1, u1, z1);
-    const glazed = walls.some((w) => w.kind === "glazing" && [w.a, w.b].some((p) => Math.hypot(p[0] - a[0], p[1] - a[1]) < 0.03 || Math.hypot(p[0] - e[0], p[1] - e[1]) < 0.03));
+    const glazed = !entrance && walls.some((w) => w.kind === "glazing" && [w.a, w.b].some((p) => Math.hypot(p[0] - a[0], p[1] - a[1]) < 0.03 || Math.hypot(p[0] - e[0], p[1] - e[1]) < 0.03));
     const H = glazed ? HEAD : 2.1;
     across("paint", lo, hi, -t / 2, t / 2, H, ROOM_H);
     if (glazed) {
@@ -294,16 +295,17 @@ function shell(b: Builder, apt: Apartment, walls: Wall[], doors: ReturnType<type
         across("skirting", lo - 0.07, hi + 0.07, d0, d1, H, H + 0.07);
       }
     }
-    // The leaf, open 90° along the swing from the hinge.
-    const leafW = width - (glazed ? 0.1 : 0.04);
-    const entrance = k === 0 && !glazed;
-    const facing: Facade = horizontal ? (swing[1] > 0 ? "N" : "S") : (swing[0] > 0 ? "E" : "W");
-    // A frame whose v runs along the swing from the hinge and u across the wall line.
-    const hingeIn: [number, number] = [hinge[0] + (horizontal ? (hinge[0] < (lo + hi) / 2 ? 0.03 : -0.03) : 0),
+    // Local v runs from hinge to latch. The closed leaf overlaps the
+    // lining slightly so no light leaks through the jambs or the head.
+    const leafW = width - (entrance ? 0.014 : glazed ? 0.1 : 0.04);
+    const [tx, ty] = doorLeafTip(door);
+    const facing: Facade = tx > hinge[0] ? "E" : tx < hinge[0] ? "W" : ty > hinge[1] ? "N" : "S";
+    const hingeIn: [number, number] = entrance ? hinge : [
+      hinge[0] + (horizontal ? (hinge[0] < (lo + hi) / 2 ? 0.03 : -0.03) : 0),
       hinge[1] + (horizontal ? 0 : (hinge[1] < (lo + hi) / 2 ? 0.03 : -0.03))];
     b.item({ at: hingeIn, facing });
     const leaf: IMat = glazed ? "frame" : entrance ? "entrance" : "doorLeaf";
-    const lz = glazed ? H - 0.07 : 2.08;
+    const lz = glazed ? H - 0.07 : entrance ? H - 0.014 : 2.08;
     if (glazed) {
       b.box("frame", -0.03, 0.02, 0.01, 0.03, leafW, 0.08);
       b.box("frame", -0.03, 0.02, lz - 0.07, 0.03, leafW, lz);
@@ -313,7 +315,7 @@ function shell(b: Builder, apt: Apartment, walls: Wall[], doors: ReturnType<type
       b.box("chrome", -0.05, leafW - 0.1, 1.0, 0.05, leafW - 0.08, 1.2, 0.008);
     } else {
       const th = entrance ? 0.06 : 0.04;
-      b.box(leaf, -th / 2, 0.02, 0.01, th / 2, leafW, lz, 0.004);
+      b.box(leaf, -th / 2, entrance ? 0.014 : 0.02, entrance ? 0 : 0.01, th / 2, leafW, lz, 0.004);
       // Two shaker panels, a raised rim round each, on both faces.
       for (const s of [-1, 1]) {
         const f = s * th / 2;

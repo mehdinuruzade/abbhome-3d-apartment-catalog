@@ -4,7 +4,7 @@ import { MeshBasicMaterial, MeshStandardMaterial, type InstancedMesh, type Mater
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { Catalog } from "../catalog/catalog";
-import { interiorOf, itemRect, WALL_THICKNESS as T, type Item, type Wall, type WallKind } from "../catalog/interior";
+import { doorLeafTip, interiorOf, itemRect, WALL_THICKNESS as T, type Item, type Wall, type WallKind } from "../catalog/interior";
 import type { Apartment, CoreFeature, Facade, RoomKind } from "../catalog/types";
 import { placeBoxes } from "./geometry";
 import { useT } from "../i18n";
@@ -384,9 +384,10 @@ export function FloorInteriors({ catalog, tower, floor, apartments, top, plate, 
     for (const apt of apartments) {
       const { walls, doors, items } = interiorOf(catalog, apt);
       for (const w of walls) wallBoxes(w, add);
-      for (const { hinge: [hx, hy], swing: [sx, sy], width } of doors) {
-        const [tx, ty] = [hx + sx * width, hy + sy * width];
-        add("door", sx !== 0
+      for (const door of doors) {
+        const [hx, hy] = door.hinge;
+        const [tx, ty] = doorLeafTip(door);
+        add(door.entrance ? "wood" : "door", tx !== hx
           ? [Math.min(hx, tx), hy - 0.02, 0, Math.max(hx, tx), hy + 0.02, WALL_H - 0.04]
           : [hx - 0.02, Math.min(hy, ty), 0, hx + 0.02, Math.max(hy, ty), WALL_H - 0.04]);
       }
