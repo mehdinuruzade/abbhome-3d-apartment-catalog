@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { formatArea, STATUS, type Catalog } from "../catalog/catalog";
 import { HOST_SITE } from "../config";
-import { formatPriceIn, roomName, shortDate, useT } from "../i18n";
+import { formatPriceIn, planNote, roomName, shortDate, useT } from "../i18n";
 import { localNow } from "../sun/solar";
 import { ApartmentPlan, FloorMiniMap } from "./DetailsPanel";
 import { SHOT_KEY } from "./brochureKey";
@@ -74,7 +74,7 @@ export default function Brochure({ catalog, id }: { catalog: Catalog; id: string
       <section className="brochure-plan">
         <h2>{t.plan}</h2>
         <ApartmentPlan catalog={catalog} apt={apt} />
-        <p className="plan-note">{t.illustrative}</p>
+        <p className="plan-note">{planNote(apt, t)}</p>
       </section>
 
       <section className="brochure-bottom">

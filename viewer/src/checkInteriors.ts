@@ -1,8 +1,8 @@
 // Development-only catalog check. Run in the Vite browser console after
 // changing a vendor layout, the furniture fitting rules or the room cameras.
 import { buildCatalog } from "./catalog/catalog";
-import { interiorOf, itemRect, type Rect } from "./catalog/interior";
-import { roomShot } from "./viewer/Inside";
+import { interiorOf, itemPoint, itemRect, type Rect } from "./catalog/interior";
+import { doorways, roomShot } from "./viewer/Inside";
 
 export async function checkInteriors(base = "/") {
   const [cells, apartments] = await Promise.all(["cells.json", "apartments.json"].map(async (file) => {
@@ -12,7 +12,9 @@ export async function checkInteriors(base = "/") {
   }));
   const catalog = buildCatalog(cells, apartments);
   const issues: string[] = [];
-  let shots = 0;
+  const overlap = (a: Rect, b: Rect) => Math.min(a[2], b[2]) - Math.max(a[0], b[0]) > 0.001 &&
+    Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 0.001;
+  let shots = 0, conversions = 0;
   for (const apt of catalog.apartments) {
     const { items, doors } = interiorOf(catalog, apt);
     const furniture = items.filter((item) => item.kind !== "rug");
@@ -20,6 +22,43 @@ export async function checkInteriors(base = "/") {
       const a = x + sx * width, b = y + sy * width;
       return [Math.min(x, a), Math.min(y, b), Math.max(x, a), Math.max(y, b)];
     });
+    const edges = doorways(catalog, apt);
+    const entries = edges.filter((d) => d.rooms.includes(-1));
+    if (entries.length !== 1 || !entries[0].rooms.some((i) => apt.rooms[i]?.kind === "hall")) {
+      issues.push(`${apt.id} missing or ambiguous entrance`);
+    }
+    // No bedroom should be the only route to the kitchen, lounge or main bath.
+    const reached = new Set([-1]);
+    for (let n = 0; n < apt.rooms.length; n++) {
+      for (const { rooms } of edges) {
+        if (rooms.some((i) => reached.has(i) && (i < 0 || ["hall", "living", "kitchen"].includes(apt.rooms[i].kind)))) {
+          rooms.forEach((i) => reached.add(i));
+        }
+      }
+    }
+    if (!apt.rooms.some((r, i) => r.kind === "bathroom" && reached.has(i))) issues.push(`${apt.id} no shared bathroom`);
+    const sweeps: Rect[] = [];
+    // A turned tower reverses both endpoints.
+    for (const [i, door] of doors.entries()) {
+      const { a, b, width, swing: [sx, sy] } = door;
+      const sweep: Rect = [Math.min(a[0], b[0]) + Math.min(0, sx * width), Math.min(a[1], b[1]) + Math.min(0, sy * width),
+        Math.max(a[0], b[0]) + Math.max(0, sx * width), Math.max(a[1], b[1]) + Math.max(0, sy * width)];
+      if (sweeps.some((r) => overlap(r, sweep))) issues.push(`${apt.id} conflicting door ${i}`);
+      sweeps.push(sweep);
+    }
+    const footprints = furniture.map((it) => itemRect(it));
+    footprints.forEach((rect, i) => {
+      if (sweeps.some((r) => overlap(r, rect))) issues.push(`${apt.id} door hits ${furniture[i].kind}`);
+      if (footprints.slice(0, i).some((r) => overlap(r, rect))) issues.push(`${apt.id} overlap at ${furniture[i].kind}`);
+    });
+    if (apt.rooms.some((r) => r.kitchenette)) {
+      conversions++;
+      if (apt.bedrooms !== 1 || apt.rooms.filter((r) => r.kind === "bedroom").length !== 1 ||
+          apt.rooms.some((r) => r.kind === "kitchen") ||
+          Math.abs(apt.rooms.reduce((sum, r) => sum + r.area_m2, 0) - apt.area_m2) > 0.001) {
+        issues.push(`${apt.id} inconsistent conversion`);
+      }
+    }
     for (const item of items) {
       if (!(item.w > 0 && item.d > 0)) issues.push(`${apt.id} invalid ${item.kind} dimensions`);
     }
@@ -27,6 +66,20 @@ export async function checkInteriors(base = "/") {
       shots++;
       const { eye: [x, y], dir: [dx, dy] } = roomShot(catalog, apt, i);
       const label = `${apt.id} room ${i} (${room.kind})`;
+      const ensuite = room.kind === "bathroom" && edges.some((d) => d.rooms.includes(i) &&
+        d.rooms.some((j) => reached.has(j) && apt.rooms[j]?.kind === "bedroom"));
+      if (!reached.has(i) && !ensuite) issues.push(`${label} unreachable or through a private room`);
+      const fixtures = furniture.filter((it) => {
+        const [u, v] = itemPoint(it, 0, it.d / 2);
+        return room.rects.some(([a, b, c, d]) => a < u && u < c && b < v && v < d);
+      });
+      const has = (kind: string) => fixtures.some((it) => it.kind === kind);
+      if (room.kitchenette && (!has("sofa") || !has("fridge") || !has("dining") ||
+          !fixtures.some((it) => it.kind === "kitchen" && it.w >= 1.7))) issues.push(`${label} incomplete studio`);
+      if (room.kind === "bedroom" && (!has("bed") || !has("wardrobe"))) issues.push(`${label} incomplete bedroom`);
+      if (room.kind === "bathroom" && (!has("toilet") || !has("basin") || !(has("bath") || has("shower")))) {
+        issues.push(`${label} incomplete bathroom`);
+      }
       const hit = ([a, b, c, d]: Rect, pad = 0, ahead = 0) =>
         x + dx * ahead > a - pad && x + dx * ahead < c + pad && y + dy * ahead > b - pad && y + dy * ahead < d + pad;
       if (!Number.isFinite(x + y + dx + dy) || Math.abs(Math.hypot(dx, dy) - 1) > 1e-4 ||
@@ -42,5 +95,5 @@ export async function checkInteriors(base = "/") {
     });
   }
   if (issues.length) throw new Error(issues.join("\n"));
-  return { apartments: catalog.apartments.length, shots };
+  return { apartments: catalog.apartments.length, conversions, shots };
 }

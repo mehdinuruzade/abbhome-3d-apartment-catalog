@@ -3,8 +3,8 @@ import type { Catalog } from "./catalog";
 import type { Apartment, Cell, Facade, RoomKind } from "./types";
 
 // A suggested interior for an apartment, worked out from its room plan: walls
-// with windows, doors, and furniture to suit each kind of room. The floor plan
-// sheet fixes the rooms; doors, windows and furniture here are illustrative.
+// with windows, doors, and furniture to suit each kind of room. The exported
+// layout fixes the rooms; doors, windows and furniture here are illustrative.
 // Everything is in building metres (x east, y north), shared by the plan
 // drawing in the details panel and the furnished floor view.
 
@@ -54,7 +54,7 @@ export function itemRect(item: Item, u0 = -item.w / 2, v0 = 0, u1 = item.w / 2, 
 }
 
 const overlaps = (a: Rect, b: Rect) =>
-  a[0] < b[2] - EPS && b[0] < a[2] - EPS && a[1] < b[3] - EPS && b[1] < a[3] - EPS;
+  a[0] < b[2] - 0.001 && b[0] < a[2] - 0.001 && a[1] < b[3] - 0.001 && b[1] < a[3] - 0.001;
 const within = (r: Rect, o: Rect) =>
   r[0] > o[0] - EPS && r[1] > o[1] - EPS && r[2] < o[2] + EPS && r[3] < o[3] + EPS;
 const area = (r: Rect) => (r[2] - r[0]) * (r[3] - r[1]);
@@ -146,13 +146,35 @@ export function interiorOf(catalog: Catalog, apt: Apartment): Interior {
   if (hit) return hit;
   const mine = new Set(apt.cells);
   const others = catalog.cells.filter((c) => c.floor === apt.floor && c.tower === apt.tower && !mine.has(c.id));
-  const result = apt.rooms.length ? furnish(apt, roomPieces(apt, others)) : { walls: [], doors: [], items: [] };
+  const tower = catalog.towers.find((t) => t.id === apt.tower);
+  const build = (unit: Apartment, neighbours: Cell[]): Interior =>
+    unit.rooms.length ? furnish(unit, roomPieces(unit, neighbours)) : { walls: [], doors: [], items: [] };
+  let result: Interior;
+  if (tower && (tower.turn || tower.offset.some(Boolean))) {
+    // Work in plan coordinates. A turned tower must agree with the same
+    // rendered plan rotated 180°, including hinge choices and furniture.
+    const [x, y] = tower.offset, sign = tower.turn ? -1 : 1;
+    const mm = (n: number) => Math.round(n * 1000) / 1000;
+    const local = ([a, b, c, d]: Rect): Rect => tower.turn
+      ? [mm(x - c), mm(y - d), mm(x - a), mm(y - b)]
+      : [mm(a - x), mm(b - y), mm(c - x), mm(d - y)];
+    const world = ([u, v]: Point): Point => [x + sign * u, y + sign * v];
+    const rooms = apt.rooms.map((r) => ({ ...r, rects: r.rects.map(local) }));
+    const plan = build({ ...apt, rooms }, others.map((c) => ({ ...c, rect: local(c.rect) })));
+    result = {
+      walls: plan.walls.map((w) => ({ ...w, a: world(w.a), b: world(w.b) })),
+      doors: plan.doors.map((d) => {
+        const a = world(d.a), b = world(d.b);
+        return { ...d, a, b, hinge: d.hinge === d.a ? a : b, swing: [sign * d.swing[0], sign * d.swing[1]] };
+      }),
+      items: plan.items.map((i) => ({ ...i, at: world(i.at), facing: tower.turn ? OPPOSITE[i.facing] : i.facing })),
+    };
+  } else result = build(apt, others);
   cache.set(apt, result);
   return result;
 }
 
 export const WALL_THICKNESS: Record<WallKind, number> = { outer: 0.22, inner: 0.1, window: 0.22, glazing: 0.12, railing: 0.06 };
-const FREE = new Set<Item["kind"]>(["rug", "coffee_table", "chair", "armchair", "dining", "bistro"]);
 
 // ------------------------------------------------------------------ fit --
 
@@ -221,7 +243,17 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
     const [a, b] = ends(p, c - width / 2, c + width / 2);
     const n = NORMAL[p.side];
     const swing: Point = intoOwn ? [-n[0], -n[1]] : n;
-    const door = { a, b, hinge: c - p.from < p.to - c ? a : b, swing, width, span: { ...p, from: c - width / 2, to: c + width / 2 } };
+    // Hinge on the jamb nearest a return wall in the room of the swing.
+    // A short shared span may be halfway along that room's wall.
+    const into = intoOwn || typeof p.beyond !== "object" ? p.room : p.beyond.room;
+    const bounds = apt.rooms[into].rects.find((r) => sides(r).some((s) =>
+      along(s.side) === along(p.side) && near(s.at, p.at) && s.from < c && c < s.to));
+    const centre = !bounds ? mid : along(p.side) ? (bounds[0] + bounds[2]) / 2 : (bounds[1] + bounds[3]) / 2;
+    // In an L-shaped entrance, leave the turn into the rest of the hall free.
+    const main = apt.rooms[into].rects.reduce((r, t) => area(t) > area(r) ? t : r);
+    const turn = p.beyond === "core" && main !== bounds;
+    const hingeLow = turn ? c < (along(p.side) ? (main[0] + main[2]) / 2 : (main[1] + main[3]) / 2) : c < centre;
+    const door = { a, b, hinge: hingeLow ? a : b, swing, width, span: { ...p, from: c - width / 2, to: c + width / 2 } };
     doors.push(door);
     // Keep the leaf's sweep clear, and a step in front on the other side.
     const sweep = (depth: number, dir: Point): Rect => {
@@ -229,7 +261,8 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
       const xs = [a[0], b[0], p0[0], p1[0]], ys = [a[1], b[1], p0[1], p1[1]];
       return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     };
-    blocked.push(sweep(width + 0.05, swing), sweep(0.7, [-swing[0], -swing[1]]));
+    const step = kind(p.room) === "kitchen" ? 1.05 : 0.7;
+    blocked.push(sweep(width + 0.05, swing), sweep(step, [-swing[0], -swing[1]]));
     return door;
   };
   // Where a door between rooms i and j can go: not onto a strip of j too
@@ -252,17 +285,25 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
   const ensuite = ensuiteOf(apt, shared, longest);
 
   // Every other room opens off a hallway, or off the room its kind falls back to.
+  const hallDoor = (i: number) => longest(apt.rooms.flatMap((r, j) =>
+    r.kind === "hall" ? shared(i, j) : []), DOOR_WIDTH[kind(i)] + 0.1);
   const doorOf = new Map<number, Door>();
   apt.rooms.forEach((room, i) => {
     if (room.kind === "hall" || room.kind === "balcony" || i === ensuite?.bath) return;
     const width = DOOR_WIDTH[room.kind];
-    const halls = apt.rooms.flatMap((r, j) => (r.kind === "hall" ? shared(i, j) : []));
-    let piece = longest(halls, width + 0.1);
+    let piece = hallDoor(i);
     for (const k of FALLBACK[room.kind]) {
       if (piece) break;
       piece = longest(apt.rooms.flatMap((r, j) => (r.kind === k ? shared(i, j) : [])), width + 0.1);
     }
-    if (piece) doorOf.set(i, addDoor(piece, width, true, towards));
+    if (piece) {
+      // Where the bedroom is off the studio (1C), open back against the
+      // hall wall, leaving the turn to the bedroom and kitchen clear.
+      const intoHall = room.kitchenette && typeof piece.beyond === "object" &&
+        kind(piece.beyond.room) === "hall" && piece.beyond.depth > 2 * width &&
+        apt.rooms.some((r, j) => r.kind === "bedroom" && !hallDoor(j));
+      doorOf.set(i, addDoor(piece, width, !intoHall, towards));
+    }
   });
   if (ensuite) {
     // Near the bedroom's own door, leaving the rest of its walls for the bed and wardrobe.
@@ -280,6 +321,21 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
       }
     }
   });
+
+  // At a corner with two doorways, swing away from the other threshold.
+  // Both hinge choices occupy the same reserved square.
+  for (const d of doors) {
+    const obstructs = ([x, y]: Point) => doors.some((other) => {
+      if (other === d) return false;
+      const dx = (other.a[0] + other.b[0]) / 2 - x;
+      const dy = (other.a[1] + other.b[1]) / 2 - y;
+      const [sx, sy] = d.swing;
+      const forward = dx * sx + dy * sy;
+      return forward > 0 && forward < d.width + other.width / 2 && Math.abs(dx * sy - dy * sx) < 0.65;
+    });
+    const alt = d.hinge === d.a ? d.b : d.a;
+    if (obstructs(d.hinge) && !obstructs(alt)) d.hinge = alt;
+  }
 
   // Walls, each shared one once; windows along the outside of habitable rooms.
   const walls: Wall[] = [];
@@ -332,8 +388,7 @@ function furnish(apt: Apartment, pieces: Piece[]): Interior {
       .map(([a, b]): Wall => ({ kind: w.kind, a: horizontal ? [a, at] : [at, a], b: horizontal ? [b, at] : [at, b] }));
   });
 
-  const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked).all()
-    .map((it) => FREE.has(it.kind) ? { ...it, glassBack: false } : fitted(it, cutWalls));
+  const items = new Layout(apt, pieces, doors.map((d) => d.span), windows, blocked, cutWalls).all();
   return { walls: cutWalls, doors: doors.map(({ a, b, hinge, swing, width }) => ({ a, b, hinge, swing, width })), items };
 }
 
@@ -369,19 +424,19 @@ interface Against { tall?: boolean; align?: Align[]; range?: [number, number]; c
 /** Places furniture room by room against real walls, clear of door sweeps,
  *  windows (for tall pieces) and what is already placed. */
 class Layout {
-  private items: Item[] = [];
+  private items: Interior["items"] = [];
   private room = 0;
 
   constructor(private apt: Apartment, private pieces: Piece[], private doors: Span[],
-    private windows: Span[], private blocked: Rect[]) {}
+    private windows: Span[], private blocked: Rect[], private walls: Wall[]) {}
 
-  all(): Item[] {
+  all(): Interior["items"] {
     const baths = this.apt.rooms.filter((r) => r.kind === "bathroom").sort((a, b) => b.area_m2 - a.area_m2);
     this.apt.rooms.forEach((room, i) => {
       this.room = i;
       const main = room.rects.reduce((a, b) => (area(b) > area(a) ? b : a));
       if (room.kind === "bedroom") this.bedroom(main);
-      else if (room.kind === "living") this.living(main);
+      else if (room.kind === "living") this.living(main, !!room.kitchenette);
       else if (room.kind === "kitchen") this.kitchen(main);
       else if (room.kind === "bathroom") this.bathroom(main, room === baths[0]);
       else if (room.kind === "hall") this.hall(main);
@@ -420,7 +475,10 @@ class Layout {
       for (const p of [...prefs, ...sweep]) {
         const mid = p + w / 2;
         const item: Item = { kind, at: along(side) ? [mid, line] : [line, mid], w, d, facing: OPPOSITE[side] };
-        if (this.fits(item, R, o.clear ?? 0)) return item;
+        // Test the final footprint, including the wall finish. In particular,
+        // fit a kitchen as one run so the fridge cannot slide into a cabinet.
+        const placed = fitted(item, this.walls);
+        if (this.fits(placed, R, o.clear ?? 0)) return placed;
       }
     }
     return null;
@@ -449,7 +507,7 @@ class Layout {
   }
 
   private add(item: Item, clear = 0) {
-    this.items.push(item);
+    this.items.push({ glassBack: false, ...item });
     if (item.kind !== "rug") this.blocked.push(itemRect(item));
     if (clear > 0) this.blocked.push(itemRect(item, -item.w / 2, item.d, item.w / 2, item.d + clear));
   }
@@ -482,7 +540,7 @@ class Layout {
       const item = this.against(R, side, "wardrobe", Math.min(2.0, run), 0.6, { tall: true, align: ["start", "end"], clear: 0.6 });
       if (item) { this.add(item, 0.6); break; }
     }
-    if (area(R) >= 12.5) {
+    if (area(R) >= 12.5 && Math.max(W, H) > 5) {
       const bright = (["S", "N", "W", "E"] as Facade[]).filter((s) => s !== bedSide)
         .sort((a, b) => this.windowLength(R, b) - this.windowLength(R, a));
       for (const side of bright) {
@@ -502,7 +560,7 @@ class Layout {
     return this.windows.filter((w) => w.side === side && near(w.at, line)).reduce((s, w) => s + w.to - w.from, 0);
   }
 
-  private living(R: Rect) {
+  private living(R: Rect, studio: boolean) {
     const longX = R[2] - R[0] >= R[3] - R[1];
     const [lo, hi] = longX ? [R[0], R[2]] : [R[1], R[3]];
     const across = longX ? R[3] - R[1] : R[2] - R[0];
@@ -510,7 +568,7 @@ class Layout {
     let lounge: [number, number] = [lo, hi];
     let dining: Rect | null = null;
     if (hi - lo >= 5.0 && across >= 2.8) {
-      const cut = lo + (hi - lo) * 0.56;
+      const cut = lo + (studio ? Math.min(4, hi - lo - 3.05) : (hi - lo) * 0.56);
       const door = this.doors.find((d) => this.onEdge(d, R));
       const doorAt = door ? (door.from + door.to) / 2 : lo;
       const doorAlong = door && along(door.side) === longX ? doorAt : door ? door.at : lo;
@@ -521,19 +579,38 @@ class Layout {
     }
     const longSides: Facade[] = longX ? ["S", "N"] : ["W", "E"];
     longSides.sort((a, b) => this.longestRun(R, b, true, lounge) - this.longestRun(R, a, true, lounge));
+    if (studio && dining) {
+      // Galley at the hall end, on the solid wall opposite the balcony.
+      const side = longSides[0];
+      const range: [number, number] = longX ? [dining[0], dining[2]] : [dining[1], dining[3]];
+      const group = this.against(R, side, "kitchen", Math.min(3.35, range[1] - range[0] - 0.15),
+        0.62, { tall: true, range, clear: 0.95 });
+      if (group) {
+        // The tall fridge belongs at the hall end so the worktop and
+        // seating share a clear sightline in both mirrored layouts.
+        const positiveEnd = itemPoint(group, 1, 0)[longX ? 0 : 1];
+        const towardsHall = (positiveEnd > group.at[longX ? 0 : 1]) === (lounge[0] === lo);
+        this.kitchenRun(group, towardsHall ? 1 : -1);
+      }
+    }
     for (const side of longSides) {
-      const sofaW = Math.min(2.4, Math.max(1.8, lounge[1] - lounge[0] - 0.8));
-      const sofa = this.against(R, side, "sofa", sofaW, 0.92, { range: lounge });
+      const sofaW = Math.min(studio ? 2.1 : 2.4, Math.max(1.8, lounge[1] - lounge[0] - 0.8));
+      const sofaRange: [number, number] = studio
+        ? (lounge[0] === lo ? [lo, lounge[1] - 0.25] : [lounge[0] + 0.25, hi]) : lounge;
+      const sofa = this.against(R, side, "sofa", sofaW, 0.92, { range: sofaRange,
+        align: studio ? [lounge[0] === lo ? "end" : "start"] : ["centre"] });
       if (!sofa) continue;
       this.add({ ...sofa, kind: "rug", at: itemPoint(sofa, 0, 0.6), w: sofaW + 0.4, d: 1.75 });
       this.add(sofa);
       if (across >= 3.0) {
         const table: Item = { ...sofa, kind: "coffee_table", at: itemPoint(sofa, 0, 1.3), w: 1.0, d: 0.55 };
-        if (within(itemRect(table), R)) this.add(table);
+        if (this.fits(table, R, 0)) this.add(table);
         const c = along(side) ? sofa.at[0] : sofa.at[1];
-        const tv = this.against(R, OPPOSITE[side], "tv_unit", 1.8, 0.45, { range: [c - 1.5, c + 1.5] });
+        const tv = this.against(R, OPPOSITE[side], "tv_unit", studio ? 1.35 : 1.8, studio ? 0.32 : 0.45,
+          { tall: true, range: studio ? lounge : [c - 1.5, c + 1.5] });
         if (tv) this.add(tv);
       }
+      if (studio || across < 4) break; // leave the balcony approach free
       // An armchair at the sofa's freer end, turned towards the table.
       for (const u of [1, -1]) {
         const centre = itemPoint(sofa, u * (sofaW / 2 + 0.6), 1.3);
@@ -543,7 +620,19 @@ class Layout {
       }
       break;
     }
-    if (dining) this.diningTable(dining, longX);
+    if (dining && studio) {
+      // Two seats along the wall, leaving the work aisle free.
+      const side = longSides[1];
+      const range: [number, number] = longX ? [dining[0], dining[2]] : [dining[1], dining[3]];
+      const set = this.against(R, side, "dining", 1.8, 0.84, { range });
+      if (set) {
+        const facing = longX ? "E" : "N";
+        const centre = itemPoint(set, 0, 0.48);
+        const table = this.free(R, "dining", 0.72, 1.8, facing, centre, 0.12);
+        if (table) this.add(table);
+      }
+    } else if (dining) this.diningTable(dining, longX);
+    if (studio || across < 4) return;
     for (const side of this.sidesBySolid(R)) {          // a plant in a free corner
       const pot = this.against(R, side, "plant", 0.5, 0.5, { align: ["start", "end"] });
       if (pot) { this.add(pot); break; }
@@ -552,7 +641,7 @@ class Layout {
 
   private diningTable(R: Rect, longX: boolean) {
     const centre: Point = [(R[0] + R[2]) / 2, (R[1] + R[3]) / 2];
-    for (const [tw, td] of [[1.6, 0.9], [1.2, 0.8]]) {
+    for (const [tw, td] of [[1.2, 0.75], [0.9, 0.65]]) {
       const item = this.free(R, "dining", tw, td + 1.1, longX ? "N" : "E", centre, 0.15);
       if (item) { this.add(item); return; }
     }
@@ -567,6 +656,11 @@ class Layout {
     return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "E" : "W") : dy > 0 ? "N" : "S";
   }
 
+  private kitchenRun(group: Item, end = 1) {
+    this.add({ ...group, kind: "fridge", at: itemPoint(group, end * (group.w / 2 - 0.36), 0), w: 0.7, d: 0.66 });
+    this.add({ ...group, at: itemPoint(group, -end * 0.36, 0), w: group.w - 0.72 }, 0.9);
+  }
+
   private kitchen(R: Rect) {
     for (const side of this.sidesBySolid(R)) {
       const run = this.longestRun(R, side, true);
@@ -574,8 +668,7 @@ class Layout {
       const total = Math.min(run, 4.2);
       const group = this.against(R, side, "kitchen", total, 0.62, { tall: true, align: ["start", "end"], clear: 0.9 });
       if (!group) continue;
-      this.add({ ...group, kind: "fridge", at: itemPoint(group, total / 2 - 0.36, 0), w: 0.7, d: 0.66 });
-      this.add({ ...group, at: itemPoint(group, -0.36, 0), w: total - 0.72 }, 0.9);
+      this.kitchenRun(group);
       break;
     }
     const longX = R[2] - R[0] >= R[3] - R[1];
@@ -588,7 +681,7 @@ class Layout {
   private bathroom(R: Rect, main: boolean) {
     const [W, H] = [R[2] - R[0], R[3] - R[1]];
     let wet: Item | null = null;
-    if (main) {
+    if (main && Math.min(W, H) > 1.9) {
       for (const side of this.sidesBySolid(R)) {
         if ((along(side) ? H : W) < 0.75 + 0.55) continue;
         wet = this.against(R, side, "bath", 1.7, 0.75, { align: ["end", "start"] });
@@ -596,16 +689,20 @@ class Layout {
       }
     }
     if (!wet) {
+      const entry = this.doors.find((d) => this.onEdge(d, R));
       for (const side of this.sidesBySolid(R)) {
-        wet = this.against(R, side, "shower", 0.9, 0.9, { align: ["end", "start"] });
+        const nearStart = entry && along(side) === along(entry.side) &&
+          entry.from + entry.to < (along(side) ? R[0] + R[2] : R[1] + R[3]);
+        wet = this.against(R, side, "shower", 0.9, 0.9, { align: nearStart ? ["end", "start"] : ["start", "end"] });
         if (wet) break;
       }
     }
     if (wet) this.add(wet);
-    for (const [kind, w, d, clear] of [["toilet", 0.4, 0.66, 0.4], ["basin", 0.6, 0.46, 0.5], ["washer", 0.6, 0.6, 0.5]] as const) {
-      if (kind === "washer" && (!main || area(R) < 4.5)) continue;
+    const compact = Math.min(W, H) < 1.5;
+    for (const [kind, w, d, clear] of [["toilet", 0.48, 0.66, 0.4], ["basin", compact ? 0.45 : 0.6, 0.46, 0.5], ["washer", 0.6, 0.6, 0.5]] as const) {
+      if (kind === "washer" && (!main || area(R) < 5)) continue;
       for (const side of this.sidesBySolid(R)) {
-        const item = this.against(R, side, kind, w, d, { align: ["start", "end", "centre"], clear });
+        const item = this.against(R, side, kind, w, d, { align: ["centre", "start", "end"], clear });
         if (item) { this.add(item, clear); break; }
       }
     }

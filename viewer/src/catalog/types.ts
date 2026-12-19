@@ -101,7 +101,8 @@ export interface Room {
   name: string;               // as on the floor plan, "Mətbəx"
   name_en: string;            // "Kitchen"
   kind: RoomKind;
-  area_m2: number;            // official area from the floor plan
+  kitchenette?: boolean;     // open kitchen in the living room
+  area_m2: number;            // estimated in proposed conversions
   rects: [number, number, number, number][];   // x0, y0, x1, y1 in building metres; they tile the apartment
 }
 
@@ -112,7 +113,7 @@ export interface Apartment {
   type: string;               // type code on the floor plan, "2A"; first digit = room count
   floor: number;
   cells: string[];            // cell IDs the apartment is made of
-  room_count: number;         // living room + bedrooms
+  room_count: number;         // listed category, independent of proposed conversions
   bedrooms: number;
   area_m2: number;            // official total from the floor plan, balcony included
   area_secondary_m2: number;  // second figure on the plan; meaning not stated

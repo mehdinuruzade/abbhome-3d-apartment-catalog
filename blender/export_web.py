@@ -12,6 +12,7 @@
 Run headless (after build_building.py):
     Blender --background blender/building.blend --python blender/export_web.py
     (append `-- nobake` to reuse the last web/ao.jpg instead of baking again)
+    (append `-- apartments-only` to regenerate just apartments.json from the saved cell grid)
 
 Ambient occlusion is baked, sunlight is not: the browser lights the model with a
 live sun, so the contact shadows stay right at any time of day.
@@ -297,7 +298,7 @@ def cell_data(obj):
     }
 
 
-ROOM_KINDS = {"Living room": "living", "Bedroom": "bedroom", "Kitchen": "kitchen",
+ROOM_KINDS = {"Living room": "living", "Living + kitchen": "living", "Bedroom": "bedroom", "Kitchen": "kitchen",
               "Bathroom": "bathroom", "Hallway": "hall", "Balcony": "balcony"}
 
 
@@ -342,13 +343,30 @@ def plan_rooms(plan, apt, xs, ys):
     if "mirror_of" in apt:
         source = next(a for a in plan["apartments"] if a["type"] == apt["mirror_of"])
     rooms = []
-    for az, en, area, rects in source["rooms"]:
+    layout = source["rooms"]
+    if "demo_rooms" in source:
+        layout = [[az, en, None, rects] for az, en, rects in source["demo_rooms"]]
+        layout.extend(r for r in source["rooms"] if r[1] == "Balcony")
+    for az, en, area, rects in layout:
         if source is not apt:
             rects = [[9 - x1, y0, 9 - x0, y1] for x0, y0, x1, y1 in rects]
         rooms.append({
             "name": az, "name_en": en, "kind": ROOM_KINDS[en], "area_m2": area,
+            **({"kitchenette": True} if en == "Living + kitchen" else {}),
             "rects": [grid_rect(r, xs, ys) for r in rects],
         })
+    # Room estimates for the proposed layout, keeping the listed total and
+    # balcony. Allocate in hundredths so the displayed areas add up exactly.
+    proposed = [r for r in rooms if r["area_m2"] is None]
+    if proposed:
+        net = apt["area_m2"] - sum(r["area_m2"] or 0 for r in rooms)
+        sizes = [sum((c - a) * (d - b) for a, b, c, d in r["rects"]) for r in proposed]
+        total = sum(sizes)
+        remaining = round(net * 100)
+        for i, room in enumerate(proposed):
+            share = remaining if i == len(proposed) - 1 else round(net * 100 * sizes[i] / total)
+            room["area_m2"] = share / 100
+            remaining -= share
     return rooms
 
 
@@ -391,13 +409,15 @@ def write_apartments(path, cells):
                     "id": f"{t}-F{floor:02d}-{apt['type']}", "number": f"{t}-{floor}{apt['order']:02d}",
                     "tower": t, "type": apt["type"], "floor": floor,
                     "cells": [f"{t}-F{floor:02d}-{c}" for c in apt["cells"]],
-                    "room_count": apt["room_count"], "bedrooms": apt["bedrooms"],
+                    "room_count": apt["room_count"], "bedrooms": sum(r["kind"] == "bedroom" for r in rooms),
                     "area_m2": apt["area_m2"], "area_secondary_m2": apt["area_secondary_m2"],
                     "position": apt["position"], "rooms": rooms,
                     "status": "available", "price": None,
                 })
     with open(path, "w") as fh:
-        json.dump({"version": 1, "source": plan["source"], "areas": plan["areas"], "apartments": apartments},
+        json.dump({"version": 1, "source": plan["source"], "areas": plan["areas"],
+                   **({"layout_note": plan["demo_rooms_note"]} if "demo_rooms_note" in plan else {}),
+                   "apartments": apartments},
                   fh, indent=1, ensure_ascii=False)
     return len(apartments)
 
@@ -405,6 +425,11 @@ def write_apartments(path, cells):
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     os.makedirs(OUT, exist_ok=True)
+    if "apartments-only" in args:
+        with open(os.path.join(OUT, "cells.json")) as fh:
+            cells = json.load(fh)["cells"]
+        write_apartments(os.path.join(OUT, "apartments.json"), cells)
+        return
     data = bpy.data.collections
     layers = bpy.context.view_layer.layer_collection.children
 

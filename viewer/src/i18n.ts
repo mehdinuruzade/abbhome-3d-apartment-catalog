@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Room, RoomKind, Status } from "./catalog/types";
+import type { Apartment, Room, RoomKind, Status } from "./catalog/types";
 
 // Every string the catalog shows, in Azerbaijani, English and Russian. The
 // language is kept in localStorage; `?lang=ru` in a link picks one too.
@@ -123,6 +123,7 @@ const en = {
   noOutsideWalls: "No outside walls of its own",
   plan: "Plan",
   planOf: (num: string) => `Plan of apartment ${num}`,
+  conversion: "Proposed one-room conversion with a separate bedroom. Room sizes are estimates.",
   illustrative: "Furniture and finishes are illustrative.",
   onTheFloor: "On the floor",
   positionOf: (num: string, floor: number, tower: string) => `Position of apartment ${num} on floor ${floor} of tower ${tower}`,
@@ -434,6 +435,7 @@ const az: Strings = {
   noOutsideWalls: "Öz xarici divarı yoxdur",
   plan: "Plan",
   planOf: (num) => `${num} mənzilinin planı`,
+  conversion: "Bir otaqlı mənzil üçün ayrıca yataq otağı təklif olunur. Otaqların sahələri təxminidir.",
   illustrative: "Mebel və bəzək nümunə xarakterlidir.",
   onTheFloor: "Mərtəbədə yeri",
   positionOf: (num, floor, tower) => `${num} mənzilinin ${tower} blokunun ${floor}-${ordinal(floor)} mərtəbəsində yeri`,
@@ -736,6 +738,7 @@ const ru: Strings = {
   noOutsideWalls: "Нет собственных наружных стен",
   plan: "План",
   planOf: (num) => `План квартиры ${num}`,
+  conversion: "Вариант перепланировки однокомнатной квартиры с отдельной спальней. Площади комнат приблизительные.",
   illustrative: "Мебель и отделка показаны для примера.",
   onTheFloor: "На этаже",
   positionOf: (num, floor, tower) => `Расположение квартиры ${num} на ${floor} этаже корпуса ${tower}`,
@@ -979,9 +982,13 @@ export const useT = () => STRINGS[useLang()];
 /** The strings outside React. */
 export const strings = () => STRINGS[current];
 
+export function planNote(apt: Apartment, t: Strings): string {
+  return apt.rooms.some((room) => room.kitchenette) ? t.conversion : t.illustrative;
+}
+
 /** A room's name in the language: the plan's own Azerbaijani, its English, or Russian by kind. */
 export function roomName(room: Room, t: Strings): string {
-  if (t.rooms_) return t.rooms_[room.kind];
+  if (t.rooms_) return room.kitchenette ? "Кухня-гостиная" : t.rooms_[room.kind];
   return t === STRINGS.az ? room.name : room.name_en;
 }
 

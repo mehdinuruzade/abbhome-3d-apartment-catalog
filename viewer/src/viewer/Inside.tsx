@@ -91,6 +91,13 @@ export function roomShot(catalog: Catalog, apt: Apartment, i: number): { eye: [n
     const [mx, my] = itemPoint(focal, 0, focal.d * 0.6);
     const [nx, ny] = itemPoint(focal, 0, 1);
     const target: Point = [mx * 0.72 + ax * 0.28, my * 0.72 + ay * 0.28];
+    // Frame the worktop and seating together when entering an open kitchen.
+    const counter = room.kitchenette && items.find((it) => it.kind === "kitchen" && contains(R, ...it.at));
+    if (counter) {
+      const [kx, ky] = itemPoint(counter, 0, counter.d / 2);
+      target[0] = (mx + kx) / 2;
+      target[1] = (my + ky) / 2;
+    }
     const obstacles = items.filter((it) => it.kind !== "rug").map((it) => itemRect(it));
     // Open door leaves are obstacles too, especially at the end of a corridor.
     const tall = doors.map(({ hinge: [x, y], swing: [dx, dy], width }): Rect =>

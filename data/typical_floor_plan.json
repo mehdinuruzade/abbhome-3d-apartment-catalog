@@ -4,6 +4,7 @@
   "grid": "Cells are labelled column + row: columns A-I west to east, rows 1-8 south to north (see build_building.py CELL_X / CELL_Y).",
   "areas": "area_m2 is the black total next to each type code on the sheet (the sum of its rooms, balcony included). area_secondary_m2 is the red figure below it; the sheet does not say what it measures.",
   "rooms": "Each room is [name, English name, area m2, rectangles]. Rectangles are [x0, y0, x1, y1] in cell-grid units: x counts columns from the west edge (0 = west face, 1 = line between columns A and B, ... 9 = east face), y counts rows from the south face (0-8), and fractions fall between the lines. Outer edges sit on cell lines, so rooms tile the apartment; inner walls are read off the sheet. Types with mirror_of reuse another type's rooms flipped east-west (x -> 9 - x).",
+  "demo_rooms_note": "Rooms marked kitchenette belong to proposed conversions. Original rooms are retained in data/typical_floor_plan.json. The demo keeps the listed category, total and balcony area. Interior room areas are estimated from the drawn proportions.",
   "core": ["C4", "D4", "E4", "F4", "G4", "C5", "D5", "E5", "F5", "G5", "C6", "D6", "E6", "F6", "G6",
            "D7", "E7", "F7", "D8", "E8", "F8"],
   "core_plan": {
@@ -55,7 +56,11 @@
                ["Zal", "Living room", 25.28, [[4, 0, 5, 1.51]]],
                ["Mətbəx", "Kitchen", 16.5, [[5, 0.33, 6, 1.51]]],
                ["S/Q", "Bathroom", 5.7, [[4, 1.51, 4.9, 2.32]]],
-               ["Eyvan", "Balcony", 5.95, [[5, 0, 6, 0.33]]]]},
+               ["Eyvan", "Balcony", 5.95, [[5, 0, 6, 0.33]]]],
+     "demo_rooms": [["Holl", "Hallway", [[4.62, 1.51, 6, 3]]],
+                    ["Zal + mətbəx", "Living + kitchen", [[4, 0, 5, 1.51]]],
+                    ["Yataq otağı", "Bedroom", [[5, 0.33, 6, 1.51]]],
+                    ["S/Q", "Bathroom", [[4, 1.51, 4.62, 3]]]]},
     {"type": "1C", "order": 4, "position": "south, east of the centre", "room_count": 1, "bedrooms": 0,
      "area_m2": 65.41, "area_secondary_m2": 53.28, "color": [175, 150, 215],
      "cells": ["G1", "H1", "G2", "G3"],
@@ -63,7 +68,11 @@
                ["Zal", "Living room", 23.36, [[6, 0, 7, 1.02]]],
                ["Mətbəx", "Kitchen", 16.59, [[7, 0.28, 8, 1]]],
                ["S/Q", "Bathroom", 7.36, [[6, 1.02, 6.61, 2.0]]],
-               ["Eyvan", "Balcony", 6.05, [[7, 0, 8, 0.28]]]]},
+               ["Eyvan", "Balcony", 6.05, [[7, 0, 8, 0.28]]]],
+     "demo_rooms": [["Holl", "Hallway", [[6.61, 1.02, 7, 3], [6, 2.0, 6.61, 3]]],
+                    ["Zal + mətbəx", "Living + kitchen", [[6, 0, 7, 1.02]]],
+                    ["Yataq otağı", "Bedroom", [[7, 0.28, 8, 1]]],
+                    ["S/Q", "Bathroom", [[6, 1.02, 6.61, 2.0]]]]},
     {"type": "2C", "order": 5, "position": "south-east corner", "room_count": 2, "bedrooms": 1,
      "area_m2": 90.91, "area_secondary_m2": 78.33, "color": [110, 160, 225],
      "cells": ["I1", "H2", "I2", "H3", "I3", "H4", "I4"], "mirror_of": "2A"},
@@ -91,6 +100,10 @@
                ["Zal", "Living room", 20.6, [[0, 4, 1.21, 5]]],
                ["Mətbəx", "Kitchen", 12.91, [[0.33, 5, 1.21, 6]]],
                ["S/Q", "Bathroom", 5.53, [[1.21, 4, 2, 4.76]]],
-               ["Eyvan", "Balcony", 5.72, [[0, 5, 0.33, 6]]]]}
+               ["Eyvan", "Balcony", 5.72, [[0, 5, 0.33, 6]]]],
+     "demo_rooms": [["Holl", "Hallway", [[1.21, 4.6, 2, 6]]],
+                    ["Zal + mətbəx", "Living + kitchen", [[0, 4, 1.21, 5]]],
+                    ["Yataq otağı", "Bedroom", [[0.33, 5, 1.21, 6]]],
+                    ["S/Q", "Bathroom", [[1.21, 4, 2, 4.6]]]]}
   ]
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { STATUS, type Catalog } from "../catalog/catalog";
 import type { Apartment } from "../catalog/types";
-import { useLang } from "../i18n";
+import { roomName, useT } from "../i18n";
 import { asset } from "../assetBase";
 import "./renders.css";
 import { fetchRetry } from "../net";
@@ -50,7 +50,7 @@ const pts = (p: Pt[]) => p.map(([x, y]) => `${x},${y}`).join(" ");
 export function UnitRender({ levels, catalog, apt, className = "unit-render" }: {
   levels: LevelsFile; catalog: Catalog; apt: Apartment; className?: string;
 }) {
-  const lang = useLang();
+  const t = useT();
   const unit = levels.units[apt.type];
   if (!unit) return null;
   const turn = !!catalog.towerById.get(apt.tower)?.turn;
@@ -61,8 +61,8 @@ export function UnitRender({ levels, catalog, apt, className = "unit-render" }: 
         <image href={levelUrl(unit.image)} width={w} height={h} />
         {unit.rooms.map((r, i) => (
           <g key={i} className="render-room" transform={`translate(${r.label[0]} ${r.label[1]})${turn ? " rotate(180)" : ""}`}>
-            <text>{lang === "az" ? r.name : r.name_en}</text>
-            <text className="sub" y={h * 0.022}>{r.area_m2.toFixed(1)} m²</text>
+            <text>{apt.rooms[i] ? roomName(apt.rooms[i], t) : r.name_en}</text>
+            <text className="sub" y={34}>{r.area_m2.toFixed(1)} m²</text>
           </g>
         ))}
       </g>

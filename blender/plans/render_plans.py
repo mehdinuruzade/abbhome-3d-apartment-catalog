@@ -18,8 +18,8 @@ bathrooms (procedural PBR with real joints), modelled furniture with bevelled
 and upholstered edges, thin dark window frames, open door leaves, the core
 with lift cars and stairs. Light: a warm low sun from the south-west that gets
 in only through the windows (an unseen storey above the cut, `unseen()`), plus
-an even sky fill from above. Rooms the interior generator leaves bare get
-dressed (`dress()`): rugs, corner plants, a hall console. Renders straight
+an even sky fill from above. Only floor textiles are added by dress().
+All furniture comes from the viewer to keep circulation paths clear. Renders straight
 down with an orthographic camera, north up:
 
     floor.png              whole floor on near-white with a faint soft shadow;
@@ -1132,8 +1132,7 @@ def item(it, seed):
 
 
 # --------------------------------------------------------------- dressing ---
-# interior.ts places the main pieces; these add what makes a room look lived
-# in: a rug in every room, plants in free corners, a bench in the hallway.
+# Keep the same floor space free as in the interactive model.
 
 def rect_of(it, u0=None, v0=0.0, u1=None, v1=None):
     fr = Frame(it["at"], it["facing"])
@@ -1160,17 +1159,6 @@ def dress(apt, idx):
     rooms = apt["rooms"]
     items = apt["items"]
     solid = [rect_of(it) for it in items if it["kind"] != "rug"]
-    # door openings and the swept squares either side of them stay clear
-    clear = []
-    for d in apt["doors"]:
-        (ax, ay), (bx, by), wd = d["a"], d["b"], d["width"]
-        clear.append((min(ax, bx) - wd, min(ay, by) - wd, max(ax, bx) + wd, max(ay, by) + wd))
-    windows = []
-    for w in apt["walls"]:
-        if w["kind"] in ("window", "glazing"):
-            (ax, ay), (bx, by) = w["a"], w["b"]
-            windows.append((min(ax, bx) - 0.15, min(ay, by) - 0.15, max(ax, bx) + 0.15, max(ay, by) + 0.15))
-
     def room_of(pt):
         for room in rooms:
             for R in room["rects"]:
@@ -1203,7 +1191,6 @@ def dress(apt, idx):
             if inside(mat, R, 0.02) and not any(overlaps(mat, s) for s in solid):
                 box("fabric:ece6da", *mat[:2], 0.0, *mat[2:], 0.02, bevel=0.008, name="bathmat")
                 solid.append(mat)
-    rr = random.Random(seed)
     for room in rooms:
         R = max(room["rects"], key=lambda q: (q[2] - q[0]) * (q[3] - q[1]))
         W, H = R[2] - R[0], R[3] - R[1]
@@ -1217,62 +1204,6 @@ def dress(apt, idx):
                 r = (cx - L / 2, cy - hw, cx + L / 2, cy + hw) if long_x else (cx - hw, cy - L / 2, cx + hw, cy + L / 2)
                 if not any(overlaps(r, s) for s in solid):
                     rug_at(*r, seed + 3)
-        if room["kind"] == "hall":
-            bench_in(R, room, solid, clear, windows, rr.randrange(999))
-        if room["kind"] in ("living", "bedroom", "hall", "kitchen"):
-            want = 2 if room["kind"] == "living" else 1
-            for (cx, cy) in corners(R, rr):
-                if want == 0:
-                    break
-                s = 0.52
-                r = (cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2)
-                if (inside(r, R, 0.08) and not any(overlaps(r, q, 0.05) for q in solid)
-                        and not any(overlaps(r, q) for q in clear) and not any(overlaps(r, q) for q in windows)):
-                    fr = Frame(((r[0] + r[2]) / 2, r[1]), "N")
-                    pot_plant(fr, 0.0, s / 2, s * 1.15, rr.randrange(9999), big=True)
-                    solid.append(r)
-                    want -= 1
-
-
-def corners(R, rr):
-    m = 0.12 + 0.26
-    pts = [(R[0] + m, R[1] + m), (R[2] - m, R[1] + m), (R[0] + m, R[3] - m), (R[2] - m, R[3] - m)]
-    rr.shuffle(pts)
-    return pts
-
-
-def bench_in(R, room, solid, clear, windows, seed):
-    """A slim console or bench along a solid stretch of the hall's wall."""
-    others = [q for q in room["rects"] if q is not R]
-    for (w, d) in ((1.1, 0.36), (0.8, 0.32)):
-        for side in ("W", "E", "S", "N"):
-            vertical = side in "WE"
-            lo, hi = (R[1], R[3]) if vertical else (R[0], R[2])
-            t = lo + 0.15
-            while t + w <= hi - 0.15:
-                if side == "W": r = (R[0] + 0.06, t, R[0] + 0.06 + d, t + w)
-                elif side == "E": r = (R[2] - 0.06 - d, t, R[2] - 0.06, t + w)
-                elif side == "S": r = (t, R[1] + 0.06, t + w, R[1] + 0.06 + d)
-                else: r = (t, R[3] - 0.06 - d, t + w, R[3] - 0.06)
-                # its back must be against a wall, not open into another part of the hall
-                back = {"W": (R[0] - 0.1, t, R[0], t + w), "E": (R[2], t, R[2] + 0.1, t + w),
-                        "S": (t, R[1] - 0.1, t + w, R[1]), "N": (t, R[3], t + w, R[3] + 0.1)}[side]
-                if (not any(overlaps(r, q, 0.04) for q in solid) and not any(overlaps(r, q) for q in clear)
-                        and not any(overlaps(back, q, -0.02) for q in others)):
-                    at = ((r[0] + r[2]) / 2, r[1]) if side == "S" else ((r[0] + r[2]) / 2, r[3]) if side == "N" \
-                        else (r[0], (r[1] + r[3]) / 2) if side == "W" else (r[2], (r[1] + r[3]) / 2)
-                    facing = {"S": "N", "N": "S", "W": "E", "E": "W"}[side]
-                    it = {"kind": "console", "at": at, "w": w, "d": d, "facing": facing}
-                    fr = Frame(at, facing)
-                    part(fr, "wood:oak", -w / 2, 0.0, 0.74, w / 2, d, 0.78, bevel=0.006, name="console")
-                    for uu in (-w / 2 + 0.04, w / 2 - 0.04):
-                        part(fr, "wood:oak", uu - 0.02, 0.02, 0.0, uu + 0.02, d - 0.02, 0.74, bevel=0.003)
-                    vase(fr, -w / 2 + 0.2, d / 2, 0.78, 0.06, 0.24, "plain:cfc7ba:0.6", seed=seed)
-                    books(fr, w / 2 - 0.25, d / 2, 0.78, 2, 0.1, seed)
-                    cyl(fr, "plain:c9bda9:0.4", 0.05, d / 2, 0.78, 0.8, 0.09, bevel=0.004, name="tray")
-                    solid.append(r)
-                    return
-                t += 0.1
 
 
 # =============================================================================

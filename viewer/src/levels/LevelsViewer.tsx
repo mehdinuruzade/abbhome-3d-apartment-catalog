@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { formatArea, loadCatalog, refreshSales, STATUS, type Catalog } from "../catalog/catalog";
 import type { Apartment, Status } from "../catalog/types";
 import { API_URL } from "../config";
-import { formatPriceIn, LANGS, setLang, useLang, useT } from "../i18n";
+import { formatPriceIn, LANGS, planNote, roomName, setLang, useLang, useT } from "../i18n";
 import { useUrlParam } from "../useUrlParam";
 import "./levels.css";
 
@@ -165,12 +165,14 @@ export default function LevelsViewer() {
         )}
 
         {level === "unit" && (unit && selected ? (
-          <Stage shot={unit}>
+          <Stage shot={unit} turned={tower.turn}>
             {unit.rooms.map((r, i) => (
               <g key={i} className="lv-room">
                 <polygon className="lv-shape room" points={pts(r.points)} />
-                <text x={r.label[0]} y={r.label[1]}>{lang === "az" ? r.name : r.name_en}</text>
-                <text className="sub" x={r.label[0]} y={r.label[1] + 30}>{r.area_m2.toFixed(1)} m²</text>
+                <g transform={`translate(${r.label[0]} ${r.label[1]})${tower.turn ? " rotate(180)" : ""}`}>
+                  <text>{selected.rooms[i] ? roomName(selected.rooms[i], t) : r.name_en}</text>
+                  <text className="sub" y={34}>{r.area_m2.toFixed(1)} m²</text>
+                </g>
               </g>
             ))}
           </Stage>
@@ -203,6 +205,7 @@ export default function LevelsViewer() {
             <div><dt>{t.factRooms}</dt><dd>{shown.room_count}</dd></div>
             <div><dt>{t.factPrice}</dt><dd>{formatPriceIn(shown.price, t)}</dd></div>
           </dl>
+          {level === "unit" && <small>{planNote(shown, t)}</small>}
           {level === "unit" && (
             <div className="lv-actions">
               <a className="primary" href={`/?tower=${shown.tower}&apt=${shown.id}`}>{t.viewInside}</a>

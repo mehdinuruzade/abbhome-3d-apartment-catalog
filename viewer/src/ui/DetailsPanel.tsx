@@ -6,7 +6,7 @@ import { toggleFavourite, useFavourites } from "../catalog/favourites";
 import { interiorOf } from "../catalog/interior";
 import type { Apartment } from "../catalog/types";
 import type { InsideMode } from "../viewer/shared";
-import { formatPriceIn, roomName, useLang, useT } from "../i18n";
+import { formatPriceIn, planNote, roomName, useLang, useT } from "../i18n";
 import { UnitRender, useLevels } from "../levels/renders";
 import { CoreDrawing, DoorsDrawing, FinishDefs, FurnitureDrawing, RoomFloors, WallsDrawing } from "./PlanDrawing";
 
@@ -189,7 +189,7 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
               {rendered ? <UnitRender levels={levels!} catalog={catalog} apt={apt} />
                 : <ApartmentPlan catalog={catalog} apt={apt} key={lang} />}
             </button>
-            <p className="plan-note">{t.illustrative}</p>
+            <p className="plan-note">{planNote(apt, t)}</p>
           </section>
         )}
 
@@ -259,7 +259,7 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
             </header>
             {rendered ? <UnitRender levels={levels!} catalog={catalog} apt={apt} />
               : <ApartmentPlan catalog={catalog} apt={apt} key={`big-${lang}`} />}
-            <p className="plan-note">{t.illustrative}</p>
+            <p className="plan-note">{planNote(apt, t)}</p>
           </div>
         </div>,
         // Over the whole catalog: the panel's blur would otherwise hold the dialog inside it.
@@ -270,7 +270,7 @@ export function DetailsPanel({ catalog, apt, inFloorView, onClose, onShowFloor, 
 }
 
 /** The apartment's plan from above, north up: floor finishes, walls with
- *  windows and doors, furniture, and each room's name and official area.
+ *  windows and doors, furniture, and each room's name and area.
  *  Building metres are the SVG units, with y flipped. */
 export function ApartmentPlan({ catalog, apt }: { catalog: Catalog; apt: Apartment }) {
   const t = useT();

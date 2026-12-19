@@ -919,15 +919,20 @@ const PITCH = { near: 9, far: 27, nearDistance: 60, farDistance: 240 };
 const MIN_EYE = 16;             // metres above the ground the camera keeps outside: over the tree crowns and street life
 const SPIN = 0.05;              // radians a second, the complex view's slow turn
 
-/** The dollhouse: the apartment from above and in front of its tower, 50° down. */
-function dollhouseView(catalog: Catalog, apt: Apartment): View {
+/** Look into the apartment from above. On phones, fit side studios lengthwise. */
+function dollhouseView(catalog: Catalog, apt: Apartment, portrait: boolean): View {
   const [x0, y0, x1, y1] = aptBounds(catalog, apt);
   const s = catalog.towerById.get(apt.tower)?.turn ? -1 : 1;
+  const studio = apt.rooms.find((r) => r.kitchenette);
+  const side = portrait && studio && x1 - x0 > y1 - y0;
+  const direction = side ? toWorld(studio.rects[0][0] === x0 ? -0.28 : 0.28, s * 0.06, 1)
+    : studio ? toWorld(0.075 * s, -0.3 * s, 1) : toWorld(0.22 * s, -0.43 * s, 0.93);
+  const length = Math.hypot(direction.x, direction.z);
   return {
     target: toWorld((x0 + x1) / 2, (y0 + y1) / 2, floorTop(catalog, apt) + 0.8),
-    direction: toWorld(0.22 * s, -0.43 * s, 0.93).normalize(),
+    direction: direction.clone().normalize(),
     radius: Math.hypot(x1 - x0, y1 - y0) / 2 + 1,
-    halfWidth: ((x1 - x0) * 0.89 + (y1 - y0) * 0.45) * 0.54,
+    halfWidth: ((x1 - x0) * Math.abs(direction.z) + (y1 - y0) * Math.abs(direction.x)) / length * (studio ? 0.6 : 0.54),
   };
 }
 
@@ -1123,7 +1128,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, 
       const smooth = before !== null;
       const room = inside === "balcony" ? balconyOf(selected) : inside;
       if (room === "dollhouse" || room < 0) {
-        go(dollhouseView(catalog, selected), smooth);
+        go(dollhouseView(catalog, selected, aspect < 0.8), smooth);
         return;
       }
       // At eye height in the room, looking the way roomShot says, a little down.

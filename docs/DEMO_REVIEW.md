@@ -72,19 +72,28 @@ Deploy the updated viewer with the package. Version 2 of city.json adds an optio
 
 Open [A-99 on floor 12](http://localhost:5173/?tower=A&floor=12&apt=A-F12-2A). The overview uses simplified furniture. After the camera moves in, the selected unit reuses the detailed geometry from the dollhouse. Data Saver skips background preparation until a visitor asks to enter. The room list below the plan also opens each room directly. Switch finishes, step onto the balcony, then use Back twice to check that the selected apartment retains its finish.
 
-The catalog supplies the room areas. The furniture, proposed finishes, door positions, window openings and views are illustrative. The supplied static plan images and fallback renders are separate assets. Review them alongside the vendor plans before handover.
+The furniture, finishes, door positions, window openings and views are illustrative. In [1A](http://localhost:5173/?apt=B-F12-1A&inside=dollhouse), [1B](http://localhost:5173/?apt=B-F12-1B&inside=dollhouse), [1C](http://localhost:5173/?apt=C-F12-1C&inside=dollhouse) and [1D](http://localhost:5173/?apt=B-F12-1D&inside=dollhouse), the kitchen shares the living room and the original kitchen becomes a private bedroom. These are proposed layouts. The listed one-room category and apartment and balcony totals stay unchanged. The room sizes divide the remaining area in proportion to the demo plan. In 1C the bedroom opens off the living area. The other three have separate hall access.
+
+The original rooms remain in `data/typical_floor_plan.json`. The exporter uses `demo_rooms` where present, including mirrored types. Ask the vendor to confirm partitions, plumbing, ventilation and areas before presenting a conversion as an available build option. To refresh plans after a layout change, run these commands from the project root with Blender on the path.
+
+```sh
+blender --background blender/building.blend --python blender/export_web.py -- apartments-only
+node blender/plans/export_interiors.mjs
+blender --background --factory-startup --python blender/plans/render_plans.py
+blender --background --factory-startup --python blender/package_levels.py
+```
 
 The navigation follows two useful patterns. [Matterport Showcase](https://support.matterport.com/s/article/Share-Property-Layout-with-Showcase-Viewers?language=en_US) connects the floor plan and dollhouse with labelled room dimensions. [DI MATE](https://di-mate.com/) keeps apartment specifications, the floor plan and window views together. Here a buyer can use the room area to identify similar bedrooms and compare the outlook on different floors.
 
 ### Regression checks
 
-With the local Vite demo open, run the following in the browser console. It checks the static export, including units outside the filtered sales inventory. It reports invalid furniture dimensions, cameras outside their room, collisions with furniture and open doors, and nearby storage obstructing the initial view.
+With the local Vite demo open, run the following in the browser console. It checks the static export, including units outside the filtered sales inventory. It checks shared access, door swings, fixture placement, proposed room totals, camera clearance and nearby storage obstructing the initial view.
 
 ```js
 await import("/src/checkInteriors.ts").then(m => m.checkInteriors())
 ```
 
-The Green export passed for 351 apartments and 2,145 room and balcony positions. Test different tower orientations, short landscape view, reduced motion, a fast sequence of floor changes, both finish packages and the no-WebGL fallback after changing the model.
+The Green export passed for 351 apartments, including 156 conversions and 2,145 room and balcony positions. Test different tower orientations, short landscape view, reduced motion, a fast sequence of floor changes, both finish packages and the no-WebGL fallback after changing the model.
 
 ### Local performance check
 

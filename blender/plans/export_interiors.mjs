@@ -50,8 +50,7 @@ const { interiorOf } = await import(pathToFileURL(`${ROOT}/viewer/src/catalog/in
 const cellsFile = JSON.parse(readFileSync(`${ROOT}/web/cells.json`, "utf8"));
 const aptsFile = JSON.parse(readFileSync(`${ROOT}/web/apartments.json`, "utf8"));
 
-// interiorOf only reads catalog.cells.
-const catalog = { cells: cellsFile.cells };
+const catalog = { cells: cellsFile.cells, towers: cellsFile.towers };
 const r3 = (v) => (Array.isArray(v) ? v.map(r3) : typeof v === "number" ? Math.round(v * 1000) / 1000 : v);
 
 const apartments = aptsFile.apartments
