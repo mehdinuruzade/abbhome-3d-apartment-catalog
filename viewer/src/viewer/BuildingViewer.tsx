@@ -5,8 +5,8 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import { CameraControls, ContactShadows, Html, Line, PerformanceMonitor } from "@react-three/drei";
 import { useGLTF } from "./gltf";     // with the Draco decoder served from web/draco/
 import {
-  AgXToneMapping, Box3, Color, InstancedMesh, MathUtils, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, Raycaster, RepeatWrapping, SRGBColorSpace, TextureLoader, Vector3, type Material,
-  type Texture,
+  AgXToneMapping, Box3, Color, InstancedMesh, MathUtils, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, Raycaster, RepeatWrapping, Spherical, SRGBColorSpace, TextureLoader, Vector3, type Material,
+  type Group, type Texture,
 } from "three";
 import { cellsOf, ROOM_FILL, roomAnchor, STATUS, towerCentre, type Catalog } from "../catalog/catalog";
 import type { Apartment, Cell, Facade, Room, RoomKind, Tower } from "../catalog/types";
@@ -116,6 +116,8 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
   // tower stays whole round you but loses its solid core block.
   const clipAt = inside === "dollhouse" ? floorTop(catalog, selected!) - 0.02 : plateZ;
   const clipTower = inside !== null ? selected!.tower : tower;
+  const plane = useMemo(() => new Plane(new Vector3(0, -1, 0)), []);
+  const cutaway = useRef<Group>(null);
   // Standing in it, the tower keeps everything but the apartment's own volume,
   // where the modelled facade and core block would stand in the rooms.
   const hollow = useMemo(() => {
@@ -166,14 +168,14 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
       <BakedLight night={props.time === "night"} study={!!props.sunStudy}
         cut={clipAt !== null && clipTower ? catalog.towerById.get(clipTower)!.rect as Rect : null} />
       <Suspense fallback={null}>
-        <Building url={props.modelUrl} towers={catalog.towers} clipAt={clipAt} clipTower={clipTower} night={props.time === "night"}
+        <Building plane={plane} url={props.modelUrl} towers={catalog.towers} clipAt={clipAt} clipTower={clipTower} night={props.time === "night"}
           hollow={hollow} onReady={props.onReady} />
         {/* Soft shadows where buildings, trees and cars meet the ground, drawn once. */}
         <ContactShadows frames={1} position={ground.toArray()} scale={360} resolution={1024}
           far={14} blur={2.4} opacity={0.3} color="#1d2531" />
         {/* Inside the Suspense so the first framing can test views against the loaded neighbours. */}
         <CameraRig catalog={catalog} selected={props.selected} tower={tower} floor={floor} plateZ={plateZ}
-          commands={props.camera} inside={inside} />
+          commands={props.camera} inside={inside} plane={plane} clipAt={clipAt} cutaway={cutaway} />
       </Suspense>
       <group rotation={BUILDING_ROTATION}>
         {/* Roof plant, but not on a tower cut open (floor view, dollhouse). */}
@@ -187,15 +189,17 @@ export const BuildingViewer = memo(function BuildingViewer(props: BuildingViewer
         {plateZ === null && inside === null && <TowerBadges catalog={catalog} tower={tower} onTower={props.onTower} />}
         {props.sunStudy && <SunPath catalog={catalog} day={props.sunStudy.day} />}
         {props.sunStudy?.highlight && plateZ === null && inside === null && <FacadeSun catalog={catalog} />}
-        {/* The inside: shown, or built hidden ahead of the step in (the same element then shows it). */}
-        {selected && (inside !== null || props.prepareInside != null) && (
-          <ApartmentInside key={selected.id} catalog={catalog} apt={selected} mode={inside ?? props.prepareInside!}
-            finish={props.finish} night={props.time === "night"} onRoom={props.onInsideRoom}
-            hidden={inside === null && !preview} preview={preview} onReady={readyInside} cut={cutWhileInside} />
-        )}
-        {inside === null && (plateZ === null
-          ? <FacadeLayer {...props} />
-          : <FloorLayer key={`${tower}-${floor}`} {...props} tower={tower!} plateZ={plateZ} preview={preview} />)}
+        <group ref={cutaway} name="cutaway">
+          {/* The inside: shown, or built hidden ahead of the step in (the same element then shows it). */}
+          {selected && (inside !== null || props.prepareInside != null) && (
+            <ApartmentInside key={selected.id} catalog={catalog} apt={selected} mode={inside ?? props.prepareInside!}
+              finish={props.finish} night={props.time === "night"} onRoom={props.onInsideRoom}
+              hidden={inside === null && !preview} preview={preview} onReady={readyInside} cut={cutWhileInside} />
+          )}
+          {inside === null && (plateZ === null
+            ? <FacadeLayer {...props} />
+            : <FloorLayer {...props} tower={tower!} plateZ={plateZ} preview={preview} />)}
+        </group>
       </group>
     </Canvas>
   );
@@ -302,15 +306,14 @@ function placeTowers(scene: Object3D, towers: Tower[]) {
   }
 }
 
-function Building({ url, towers, clipAt, clipTower, night, hollow, onReady }: {
-  url: string; towers: Tower[]; clipAt: number | null; clipTower: string | null; night: boolean;
+function Building({ url, towers, plane, clipAt, clipTower, night, hollow, onReady }: {
+  url: string; towers: Tower[]; plane: Plane; clipAt: number | null; clipTower: string | null; night: boolean;
   /** A tower with a box (building metres) cut out of it, so the camera can stand inside. */
   hollow: { tower: string; box: Box } | null;
   onReady?: () => void;
 }) {
   const { scene } = useGLTF(url, true);
   useEffect(() => onReady?.(), [onReady]);
-  const plane = useMemo(() => new Plane(new Vector3(0, -1, 0), 0), []);
   const glowing = useMemo(() => {
     placeTowers(scene, towers);
     const copies = new Map<string, Material>();
@@ -356,30 +359,6 @@ function Building({ url, towers, clipAt, clipTower, night, hollow, onReady }: {
       new Plane(new Vector3(0, 0, 1), y0), new Plane(new Vector3(0, 0, -1), -y1),
     ];
   }, [hollow]);
-  // Lower the existing cut plane during the camera move. Retarget the
-  // current cut on rapid floor changes, without starting a second tween.
-  const previous = useRef<{ tower: string | null; cut: number | null; walking: boolean }>();
-  const reveal = useRef<{ from: number; to: number; start: number } | null>(null);
-  useLayoutEffect(() => {
-    const prior = previous.current;
-    previous.current = { tower: clipTower, cut: clipAt, walking: !!hollow };
-    reveal.current = null;
-    if (clipAt !== null && prior && !prior.walking && !reduceMotion() &&
-        (prior.tower !== clipTower || prior.cut === null || Math.abs(prior.cut - clipAt) > 1)) {
-      const from = prior.tower === clipTower && prior.cut !== null ? plane.constant : 54;
-      plane.constant = Math.max(clipAt + 2.8, from);
-      reveal.current = { from: plane.constant, to: clipAt, start: performance.now() };
-    } else plane.constant = clipAt ?? 0;
-  }, [clipAt, clipTower, plane, hollow]);
-  useFrame(({ invalidate }) => {
-    const move = reveal.current;
-    if (!move) return;
-    const t = MathUtils.smoothstep(performance.now() - move.start, 0, 480);
-    plane.constant = MathUtils.lerp(move.from, move.to, t);
-    if (t < 1) invalidate();
-    else reveal.current = null;
-  });
-
   useLayoutEffect(() => {
     scene.traverse((o) => {
       const mesh = o as Mesh;
@@ -1000,7 +979,82 @@ function Settle({ watch }: { watch: unknown[] }) {
   return null;
 }
 
-function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }: {
+interface FloorCut {
+  plane: Plane;
+  clipAt: number | null;
+  cutaway: React.RefObject<Group>;
+}
+
+// The plane is in world Y and the furnished plan is in building Z. Move both
+// by the same distance, including the pick targets, preview and HTML anchors.
+function useFloorCut({ plane, clipAt, cutaway }: FloorCut, tower: string | null, roof: number, walking: boolean) {
+  const previous = useRef<{ tower: string | null; cut: number | null; walking: boolean }>();
+  const move = useRef<{
+    from: number; to: number; elapsed: number; duration: number;
+    camera?: (progress: number, manual: boolean) => void;
+    manual?: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = { tower, cut: clipAt, walking };
+    move.current = null;
+    if (clipAt !== null && prior && !prior.walking && !reduceMotion() &&
+        (prior.tower !== tower || prior.cut === null || Math.abs(prior.cut - clipAt) > 1)) {
+      const switching = prior.tower === tower && prior.cut !== null;
+      // A second selection can reverse direction while the first is moving.
+      const from = switching ? plane.constant : roof;
+      const duration = switching ? Math.min(1, 0.52 + Math.abs(from - clipAt) * 0.014) : 1.05;
+      move.current = { from, to: clipAt, elapsed: 0, duration };
+      plane.constant = from;
+    } else plane.constant = clipAt ?? 0;
+    if (cutaway.current) cutaway.current.position.z = plane.constant - (clipAt ?? 0);
+  }, [plane, clipAt, cutaway, tower, roof, walking]);
+
+  // Run before CameraControls (-1). Time spent building the plan or compiling
+  // its shaders must not consume the first part of the animation.
+  useFrame(({ invalidate }, dt) => {
+    const m = move.current;
+    if (!m) return;
+    m.elapsed += Math.min(dt, 1 / 30);
+    const t = MathUtils.smootherstep(m.elapsed, 0, m.duration);
+    plane.constant = MathUtils.lerp(m.from, m.to, t);
+    if (cutaway.current) cutaway.current.position.z = plane.constant - m.to;
+    m.camera?.(t, !!m.manual);
+    if (t < 1) invalidate();
+    else move.current = null;
+  }, -2);
+  return move;
+}
+
+// Follow the same easing as the slice, taking the shortest orbit even when
+// the camera has crossed north. All vectors are reused for the whole flight.
+function floorFlight(c: Controls, end: Vector3, target: Vector3, offset: readonly [number, number]) {
+  const start = c.getTarget(new Vector3(), false);
+  const focal = c.getFocalOffset(new Vector3(), false);
+  const a = c.getSpherical(new Spherical(), false);
+  const b = new Spherical().setFromVector3(end.clone().sub(target));
+  const turn = Math.atan2(Math.sin(b.theta - a.theta), Math.cos(b.theta - a.theta));
+  const p = new Vector3(), at = new Vector3();
+  const travel = target.clone().sub(start);
+  let last = 0;
+  return (t: number, manual: boolean) => {
+    const step = t - last;
+    last = t;
+    if (manual) {
+      // A drag or pinch takes over the orbit, but the remaining translation
+      // still follows the cut. Add it to any pan the visitor has made.
+      c.getTarget(at).addScaledVector(travel, step);
+      c.moveTo(at.x, at.y, at.z, false);
+      return;
+    }
+    at.lerpVectors(start, target, t);
+    p.setFromSphericalCoords(MathUtils.lerp(a.radius, b.radius, t), MathUtils.lerp(a.phi, b.phi, t), a.theta + turn * t).add(at);
+    c.setFocalOffset(MathUtils.lerp(focal.x, offset[0], t), MathUtils.lerp(focal.y, offset[1], t), 0, false);
+    c.setLookAt(p.x, p.y, p.z, at.x, at.y, at.z, false);
+  };
+}
+
+function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside, ...cut }: FloorCut & {
   catalog: Catalog; selected: Apartment | null; tower: string | null; floor: number | null; plateZ: number | null;
   commands: CameraCommands; inside: InsideMode | null;
 }) {
@@ -1015,6 +1069,8 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     preset: CameraPreset | null; reset: number; inside: string | null; aspect: number;
   } | null>(null);
   const lens: Lens = inside === null ? "outside" : inside === "dollhouse" ? "dollhouse" : "walk";
+  const roof = useMemo(() => Math.max(...catalog.floors.map((f) => f.z[1])), [catalog]);
+  const flight = useFloorCut(cut, tower, roof, lens === "walk");
 
   useEffect(() => {
     const c = ref.current;
@@ -1048,6 +1104,13 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
       const { position: p, offset } = frame(view, camera, size, detailsOpen, dom);
       const t = view.target;
       const animate = smooth && motion && !wasWalking;
+      if (flight.current) {
+        if (animate && plateZ !== null && (before?.plateZ !== plateZ || before.tower !== tower)) {
+          flight.current.camera = floorFlight(c, p, t, offset);
+          return;
+        }
+        flight.current.camera = undefined;
+      }
       c.setFocalOffset(offset[0], offset[1], 0, animate);
       c.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, animate);
     };
@@ -1101,7 +1164,7 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
     } else if (before.detailsOpen) {
       c.setFocalOffset(0, 0, 0, true);     // the panel closed: re-centre, stay where the user is
     }
-  }, [catalog, selected, tower, floor, plateZ, camera, size, scene, preset, reset, inside, lens, dom]);
+  }, [catalog, selected, tower, floor, plateZ, camera, size, scene, preset, reset, inside, lens, dom, flight]);
 
   // Turn north up on the screen: the camera looks along true north.
   const northAxis = useMemo(() => {
@@ -1112,20 +1175,27 @@ function CameraRig({ catalog, selected, tower, floor, plateZ, commands, inside }
   useEffect(() => {
     const c = ref.current;
     if (!c || north === firstNorth.current) return;
+    firstNorth.current = north;
+    if (flight.current) flight.current.manual = true;
     // The camera sits at (sin θ, cos θ) from the target and looks back along it.
     const goal = Math.atan2(-northAxis.x, -northAxis.z);
     const turns = Math.round((c.azimuthAngle - goal) / (2 * Math.PI));
     c.rotateTo(goal + turns * 2 * Math.PI, c.polarAngle, true);
-  }, [north, northAxis]);
+  }, [north, northAxis, flight]);
 
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
     c.setBoundary(BOUNDS);
     c.boundaryFriction = 0.15;
+    const takeOver = () => { if (flight.current) flight.current.manual = true; };
     c.addEventListener("controlstart", onUserMove);
-    return () => c.removeEventListener("controlstart", onUserMove);
-  }, [onUserMove]);
+    c.addEventListener("control", takeOver);
+    return () => {
+      c.removeEventListener("controlstart", onUserMove);
+      c.removeEventListener("control", takeOver);
+    };
+  }, [onUserMove, flight]);
 
   // Outside, the camera never ends up inside a tower or a neighbouring block:
   // if a move would put it there, it is brought back out along its line to the
